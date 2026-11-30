@@ -95,3 +95,19 @@ td.r,th.r{text-align:right}
  body{background:#fff}#side,#bar,#top,.hide-print,.demo,#toasts{display:none!important}
  #main{padding:0;max-width:none}.danfe{max-width:none;padding:0}
 }
+
+/* tela branca (tema claro) */
+html[data-tema="claro"]{--bg:#f3f4f7;--bg2:#ffffff;--navy:#e3e9f6;--navy2:#e3e9f6;--card:#ffffff;--line:#cfd5e1;--gold:#9a7415;--gold2:#7a5a0c;--txt:#10131a;--mut:#566074;--ok:#1d7a52;--warn:#9a6a05;--bad:#b3322b}
+html[data-tema="claro"] #side{background:#ffffff}
+html[data-tema="claro"] #side a.nv:hover{background:#eef2fa}
+html[data-tema="claro"] input,html[data-tema="claro"] select,html[data-tema="claro"] textarea{background:#fff}
+html[data-tema="claro"] th{background:#eef1f7}
+html[data-tema="claro"] tr.cl:hover td{background:#f1f4fa}
+html[data-tema="claro"] .demo,html[data-tema="claro"] .aviso{background:#fff6dd;border-color:#d9bd6a;color:#6b4c05}
+html[data-tema="claro"] #bar{background:#fff}
+html[data-tema="claro"] .toast{background:#fff}
+html[data-tema="claro"] .err{background:#fdecea;border-color:#e0a09b;color:#8a1f18}
+html[data-tema="claro"] .card.gold{background:#fffaf0;border-color:#d9bd6a}
+html[data-tema="claro"] .login{background:radial-gradient(1000px 500px at 50% -10%,#dfe7f8,#f3f4f7)}
+html[data-tema="claro"] .btn.gold{color:#fff;background:linear-gradient(180deg,#b88a1c,#8f6a10)}
+html[data-tema="claro"] .btn.red{border-color:#e0a09b;color:#a1281f}

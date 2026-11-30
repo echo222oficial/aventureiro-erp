@@ -143,6 +143,7 @@ async function viewEnt(main, nome) {
   $('#exp', main).onclick = () => baixa(nome + '.csv', toCSV(rows, E.f.map(f => [f.k, f.l])));
   $('#expx', main).onclick = () => { if (typeof XLSX === 'undefined') return toast('Leitor de planilhas indisponível (internet?). Use o CSV.', 'bad'); const cols = E.f.map(f => [f.k, f.l]); const ws = XLSX.utils.json_to_sheet(rows.map(r => Object.fromEntries(cols.map(c => [c[1], r[c[0]] ?? '']))), { header: cols.map(c => c[1]) }); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, nome); XLSX.writeFile(wb, nome + '.xlsx'); };
   if ($('#of', main)) $('#of', main).onclick = (ev) => confirma('Baixar a tabela oficial vigente (NCM ou CFOP) e acrescentar à sua empresa? Códigos que você já tem são mantidos.', async () => { const b = ev.target; await rodando(b, async () => { try { const r = await api('/tabelas/oficiais', { m: 'POST', b: { tipo: E.oficial } }); toast(`Tabela carregada: ${r.novos} códigos novos (de ${r.total}).`, 'ok'); recarrega(); } catch (e) { falha(e); } }); }, 'Carregar');
+  if (nome === 'icms_regras' && edita) { const bl = document.createElement('button'); bl.className = 'btn gold'; bl.textContent = '+ Vários estados de uma vez'; bl.onclick = () => icmsLote(rows, recarrega); $('#novo', main).after(bl); }
   if ($('#novo', main)) $('#novo', main).onclick = () => form(null);
   if ($('#imp', main)) $('#imp', main).onclick = () => importar(nome, recarrega);
   function form(reg) {
@@ -159,7 +160,7 @@ async function viewEnt(main, nome) {
     if (!edita) $$('input,select,textarea', m.el).forEach(x => x.disabled = true);
     const el = m.el;
     if (nome === 'clientes') $('#consulta', el).onclick = () => consultaCnpj($('#f_doc', el).value, d => { const set = (k, v) => { if (v) $('#f_' + k, el).value = v; }; set('razao', d.razao_social); set('fantasia', d.nome_fantasia); set('uf', d.uf); set('cidade', d.municipio); set('endereco', d.logradouro); set('numero', d.numero); set('bairro', d.bairro); set('cep', d.cep); set('email', d.email); set('fone', d.ddd_telefone_1); set('tipo', 'PJ'); });
-    if (nome === 'produtos') ncmBusca(el);
+    if (nome === 'produtos') { ncmBusca(el); const ci = $('#f_ncm', el); if (ci) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn sm'; bt.textContent = '🔍 Buscar NCM'; bt.style.marginTop = '.3rem'; bt.onclick = () => ncmPicker(ci); ci.parentNode.append(bt); } }
     if (E.f.some(f => f.cfop)) cfopBusca(el);
   }
   desenha();
@@ -171,7 +172,7 @@ async function consultaCnpj(doc, cb) {
 }
 function ncmBusca(el) {
   const i = $('#f_ncm', el), dl = $('#dl-ncm', el); let t;
-  i.oninput = () => { clearTimeout(t); t = setTimeout(async () => { if (i.value.length < 2) return; try { const r = await api('/ncm/buscar?q=' + encodeURIComponent(i.value)); $('#ncmaviso', el).innerHTML = r.tabela_vazia ? '<div class="aviso">A tabela NCM ainda não foi importada (menu Fiscal › Tabela NCM). Você pode digitar o NCM manualmente.</div>' : ''; dl.innerHTML = (r.itens || []).map(x => `<option value="${esc(x.codigo)}">${esc(x.descricao)}</option>`).join(''); } catch { } }, 250); };
+  i.oninput = () => { clearTimeout(t); t = setTimeout(async () => { if (i.value.length < 2) return; try { const r = await api('/ncm/buscar?q=' + encodeURIComponent(i.value)); $('#ncmaviso', el).innerHTML = r.tabela_vazia ? '<div class="aviso">A tabela NCM ainda não foi carregada. <a href="#/ncm_tab">Carregar tabela NCM oficial</a>. Você também pode digitar o NCM manualmente.</div>' : ''; dl.innerHTML = (r.itens || []).map(x => `<option value="${esc(x.codigo)}">${esc(x.descricao)}</option>`).join(''); } catch { } }, 250); };
 }
 function cfopBusca(el) {
   const dl = $('#dl-cfop', el); api('/e/cfop_tab?limite=2000').then(r => { dl.innerHTML = r.map(x => `<option value="${esc(x.codigo)}">${esc(x.descricao)}</option>`).join(''); }).catch(() => { });
@@ -362,6 +363,61 @@ async function viewAssin(main) {
   const go = async b => { try { await api('/assinatura', { m: 'POST', b }); toast('Atualizado (simulado).', 'ok'); route(); } catch (x) { falha(x); } };
   $$('[data-p]', main).forEach(b => b.onclick = () => go({ acao: 'ativar', plano: b.dataset.p })); $$('[data-a]', main).forEach(b => b.onclick = () => go({ acao: b.dataset.a }));
 }
+
+function ncmPicker(alvo) {
+  const m = modal({ titulo: 'Buscar NCM', corpo: '<div class="fld"><input id="nq" placeholder="Digite parte do código ou da descrição (mín. 2 letras)" autocomplete="off"></div><div id="nr" class="mut">Digite para buscar.</div>' });
+  let t; const el = m.el;
+  $('#nq', el).oninput = e => { clearTimeout(t); const v = e.target.value.trim(); t = setTimeout(async () => { if (v.length < 2) { $('#nr', el).textContent = 'Digite para buscar.'; return; } try { const r = await api('/ncm/buscar?q=' + encodeURIComponent(v)); if (r.tabela_vazia) { $('#nr', el).innerHTML = '<div class="aviso">A tabela NCM ainda não foi carregada. <a href="#/ncm_tab">Carregar tabela NCM oficial</a>.</div>'; return; } $('#nr', el).innerHTML = (r.itens || []).length ? `<div class="tw"><table>${r.itens.map(x => `<tr class="cl" data-c="${esc(x.codigo)}"><td><b>${esc(x.codigo)}</b></td><td>${esc(x.descricao)}</td></tr>`).join('')}</table></div>` : 'Nada encontrado.'; $$('tr.cl', el).forEach(tr => tr.onclick = () => { alvo.value = tr.dataset.c; alvo.dispatchEvent(new Event('input')); m.close(); }); } catch (e) { falha(e); } }, 250); };
+  setTimeout(() => $('#nq', el).focus(), 50);
+}
+function icmsLote(rows, onFim) {
+  const m = modal({
+    titulo: 'ICMS para vários estados de uma vez',
+    corpo: `<p class="mut">Marque todos os estados de destino que usam o mesmo ICMS. O sistema cria uma regra para cada estado marcado.</p>
+    <div class="grid"><div class="fld"><label>UF de origem</label><select id="lo">${UFS.map(u => `<option ${S.emp && u === S.emp.uf ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+    <div class="fld"><label>Grupo fiscal (vazio = todos)</label><input id="lg"></div>
+    <div class="fld"><label>Alíquota ICMS % (definida por você) *</label><input id="la" inputmode="decimal"></div>
+    <div class="fld"><label>Observação</label><input id="lb"></div></div>
+    <div class="row" style="margin:.4rem 0"><b class="sp">Estados de destino</b><button class="btn sm" type="button" id="lt">Marcar todos</button><button class="btn sm" type="button" id="ln">Limpar</button></div>
+    <div class="grid g2" id="lu">${UFS.map(u => `<label style="display:flex;gap:.4rem;align-items:center;margin:0;color:var(--txt)"><input type="checkbox" value="${u}" style="width:auto;min-height:0"> ${u}</label>`).join('')}</div><div id="ferr"></div>`,
+    botoes: [{ t: 'Cancelar', fn: c => c() }, {
+      t: 'Criar regras', cls: 'gold', fn: async (c, b, el) => {
+        const uo = $('#lo', el).value, g = $('#lg', el).value.trim(), al = $('#la', el).value.trim(), ob = $('#lb', el).value.trim();
+        const dest = $$('#lu input:checked', el).map(x => x.value);
+        if (!al) return $('#ferr', el).innerHTML = '<div class="err">Informe a alíquota do ICMS.</div>';
+        if (!dest.length) return $('#ferr', el).innerHTML = '<div class="err">Marque pelo menos um estado de destino.</div>';
+        const ja = new Set(rows.map(r => [r.uf_origem, r.uf_destino, (r.grupo_fiscal || '').toLowerCase()].join('|')));
+        let feitos = 0, pulados = 0;
+        await rodando(b, async () => {
+          try { for (const d of dest) { if (ja.has([uo, d, g.toLowerCase()].join('|'))) { pulados++; continue; } await api('/e/icms_regras', { m: 'POST', b: { uf_origem: uo, uf_destino: d, grupo_fiscal: g, aliquota: al, obs: ob } }); feitos++; } c(); toast(`${feitos} regra(s) criada(s).${pulados ? ' ' + pulados + ' já existia(m) e foi(ram) mantida(s).' : ''}`, 'ok'); onFim(); } catch (e) { falha(e); }
+        });
+      }
+    }]
+  });
+  $('#lt', m.el).onclick = () => $$('#lu input', m.el).forEach(x => x.checked = true);
+  $('#ln', m.el).onclick = () => $$('#lu input', m.el).forEach(x => x.checked = false);
+}
+async function viewNat(main, aba) {
+  const abas = [['', 'Naturezas de operação'], ['dentro', 'CFOP dentro do estado'], ['fora', 'CFOP fora do estado'], ['exterior', 'CFOP exterior']];
+  aba = abas.some(a => a[0] === aba) ? aba : '';
+  main.innerHTML = `<div class="tabs">${abas.map(a => `<a href="#/naturezas${a[0] ? '/' + a[0] : ''}" class="${a[0] === aba ? 'on' : ''}">${a[1]}</a>`).join('')}</div><div id="nt"></div>`;
+  const box = $('#nt', main);
+  if (!aba) return viewEnt(box, 'naturezas');
+  const pref = { dentro: ['1', '5'], fora: ['2', '6'], exterior: ['3', '7'] }[aba];
+  const rows = (await api('/e/cfop_tab?limite=5000')).filter(r => pref.includes(String(r.codigo || '')[0])).sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)));
+  const edita = pode('fiscal');
+  const tit = { dentro: 'CFOP dentro do estado (operações com a mesma UF: 1xxx entradas, 5xxx saídas)', fora: 'CFOP fora do estado (operações interestaduais: 2xxx entradas, 6xxx saídas)', exterior: 'CFOP exterior (3xxx entradas, 7xxx saídas)' }[aba];
+  let filtro = '';
+  const desenha = () => {
+    const l = rows.filter(r => !filtro || (r.codigo + ' ' + (r.descricao || '')).toLowerCase().includes(filtro.toLowerCase()));
+    $('#tb', box).innerHTML = l.slice(0, 400).map(r => `<tr><td><b>${esc(r.codigo)}</b></td><td>${'15'.includes(String(r.codigo)[0]) ? 'Dentro do estado' : ''}${'26'.includes(String(r.codigo)[0]) ? 'Fora do estado' : ''}${'37'.includes(String(r.codigo)[0]) ? 'Exterior' : ''} — ${'123'.includes(String(r.codigo)[0]) ? 'Entrada' : 'Saída'}</td><td>${esc(r.descricao)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Nenhum CFOP.</td></tr>';
+    $('#cnt', box).textContent = `${l.length} CFOP${l.length > 400 ? ' (mostrando 400 — use a busca)' : ''}`;
+  };
+  box.innerHTML = `<div class="row"><h2 class="sp">${tit}</h2>${edita && !rows.length ? '<button class="btn gold" id="of">Carregar tabela oficial de CFOP</button>' : ''}</div><div class="fld"><input id="busca" placeholder="Buscar por código ou descrição…"></div><div class="tw"><table><tr><th>CFOP</th><th>Tipo</th><th>Descrição</th></tr><tbody id="tb"></tbody></table></div><p class="mut" id="cnt"></p>`;
+  $('#busca', box).oninput = e => { filtro = e.target.value; desenha(); };
+  if ($('#of', box)) $('#of', box).onclick = ev => rodando(ev.target, async () => { try { const r = await api('/tabelas/oficiais', { m: 'POST', b: { tipo: 'cfop' } }); toast(`Tabela carregada: ${r.novos} códigos novos.`, 'ok'); route(); } catch (e) { falha(e); } });
+  desenha();
+}
 async function viewDono(main) {
   const rows = await api('/dono/chamados');
   main.innerHTML = `<div class="row"><h1 class="sp">Chamados de todas as empresas</h1></div><p class="mut">Visão do dono do sistema: aqui aparecem os chamados abertos em qualquer empresa.</p><div class="tw"><table><tr><th>Quando</th><th>Empresa</th><th>Assunto</th><th>Autor</th><th>Situação</th></tr>${rows.map(r => `<tr class="cl" data-id="${r.id}"><td>${fdt(r.criado)}</td><td>${esc(r.empresa || r.razao)}</td><td>${esc(r.assunto)}</td><td>${esc(r.autor)}</td><td><span class="tag ${r.status === 'fechado' ? 'ok' : 'warn'}">${esc(r.status)}</span></td></tr>`).join('') || '<tr><td colspan="5" class="mut">Nenhum chamado.</td></tr>'}</table></div>`;
@@ -393,17 +449,20 @@ function viewPend(main) {
 }
 
 // ---------- casca ----------
-const MENU = [['painel', 'Painel', '◈'], 'Vendas', ['orc', 'Orçamentos', '✎'], ['ped', 'Pedidos', '▤'], ['nfe', 'Notas (demo)', '▣'], ['clientes', 'Clientes', '☻'], ['produtos', 'Produtos', '◆'], 'Gestão', ['financeiro', 'Financeiro', '$'], ['estoque', 'Compras e estoque', '▦'], ['relatorios', 'Relatórios', '▥'], 'Fiscal', ['naturezas', 'Naturezas e CFOP', '§'], ['ncm_tab', 'Tabela NCM', '#'], ['cfop_tab', 'Tabela CFOP', '#'], ['icms_regras', 'Editor de ICMS', '%'], 'Conta', ['assinatura', 'Assinatura', '★'], ['chamados', 'Suporte', '?'], ['auditoria', 'Auditoria', '☰'], ['equipe', 'Equipe', '☺'], ['empresa', 'Empresa', '⌂'], ['pendencias', 'Pendências', '!']];
+const MENU = [['painel', 'Painel', '◈'], 'Vendas', ['orc', 'Orçamentos', '✎'], ['ped', 'Pedidos', '▤'], ['nfe', 'Notas (demo)', '▣'], ['clientes', 'Clientes', '☻'], ['produtos', 'Produtos', '◆'], 'Gestão', ['financeiro', 'Financeiro', '$'], ['estoque', 'Compras e estoque', '▦'], ['relatorios', 'Relatórios', '▥'], 'Fiscal', ['naturezas', 'Naturezas e CFOP', '§'], ['icms_regras', 'Editor de ICMS', '%'], 'Conta', ['assinatura', 'Assinatura', '★'], ['chamados', 'Suporte', '?'], ['auditoria', 'Auditoria', '☰'], ['equipe', 'Equipe', '☺'], ['empresa', 'Empresa', '⌂'], ['pendencias', 'Pendências', '!']];
 const BAR = [['painel', 'Painel', '◈'], ['orc', 'Vendas', '✎'], ['nfe', 'Notas', '▣'], ['financeiro', 'Financeiro', '$']];
 function cur() { return (location.hash.replace(/^#\//, '') || 'painel').split('/')[0]; }
+function aplicaTema() { document.documentElement.dataset.tema = store.get('tema') === 'claro' ? 'claro' : 'escuro'; }
+aplicaTema();
 function menuAtual() { return S.dono ? MENU.concat(['Dono do sistema', ['donochamados', 'Chamados de todas as empresas', '★']]) : MENU; }
 function renderShell() {
   const c = cur(), emp = S.empresas.map(e => `<option value="${e.id}" ${e.id == S.eid ? 'selected' : ''}>${esc(e.fantasia || e.razao)}</option>`).join('') + '<option value="novo">+ Nova empresa…</option>';
   const ativo = k => c === k || (c === 'doc' || c === 'novo' ? (S.docKind === k) : false) || (c === 'danfe' && k === 'nfe');
   $('#app').innerHTML = `<div id="shell"><nav id="side"><div class="logo">AVENTUREIRO ERP<small>versão de teste</small></div>${menuAtual().map(m => typeof m === 'string' ? `<div class="sec">${m}</div>` : `<a class="nv ${ativo(m[0]) ? 'on' : ''}" href="#/${m[0]}"><span>${m[2]}</span>${m[1]}</a>`).join('')}<div class="sec">Sessão</div><a class="nv" href="#" id="sair"><span>⏻</span>Sair</a></nav>
-  <div id="main"><div id="top"><select id="sel">${emp}</select><span class="tag gold">${esc(S.perfil)}</span><span class="sp"></span><span class="mut" style="font-size:.8rem">${esc(S.user.nome)}</span></div><div class="demo">VERSÃO DE TESTE — SEM VALOR FISCAL - DEMONSTRAÇÃO. Dados fictícios. Nenhuma nota real e nenhuma cobrança real.</div><div id="view"></div></div></div>
+  <div id="main"><div id="top"><select id="sel">${emp}</select><span class="tag gold">${esc(S.perfil)}</span><span class="sp"></span><button class="btn sm" id="tema" type="button" title="Trocar entre tela preta e tela branca">${store.get('tema') === 'claro' ? '☾ Tela preta' : '☀ Tela branca'}</button><span class="mut" style="font-size:.8rem">${esc(S.user.nome)}</span></div><div class="demo">VERSÃO DE TESTE — SEM VALOR FISCAL - DEMONSTRAÇÃO. Dados fictícios. Nenhuma nota real e nenhuma cobrança real.</div><div id="view"></div></div></div>
   <nav id="bar">${BAR.map(m => `<a href="#/${m[0]}" class="${ativo(m[0]) || (m[0] === 'orc' && ['orc', 'ped'].includes(S.docKind)) ? 'on' : ''}"><b>${m[2]}</b>${m[1]}</a>`).join('')}<a href="#" id="mais"><b>☰</b>Mais</a></nav>`;
   $('#sel').onchange = e => { if (e.target.value === 'novo') { novaEmpresa(); e.target.value = S.eid; } else { S.eid = +e.target.value; store.set('eid', S.eid); setEmp(); location.hash = '#/painel'; route(); } };
+  $('#tema').onclick = () => { store.set('tema', store.get('tema') === 'claro' ? 'escuro' : 'claro'); aplicaTema(); renderShell(); route(); };
   $('#sair').onclick = async e => { e.preventDefault(); await api('/auth/sair', { m: 'POST' }); S.user = null; start(); };
   $('#mais').onclick = e => { e.preventDefault(); const m = modal({ titulo: 'Menu', corpo: `<div class="grid g2">${menuAtual().filter(x => typeof x !== 'string').map(x => `<a class="btn" href="#/${x[0]}" data-c>${x[2]} ${x[1]}</a>`).join('')}<a class="btn" href="#" id="sair2">⏻ Sair</a></div>` }); $$('[data-c]', m.el).forEach(a => a.addEventListener('click', () => m.close())); $('#sair2', m.el).onclick = async ev => { ev.preventDefault(); await api('/auth/sair', { m: 'POST' }); m.close(); S.user = null; start(); }; };
 }
@@ -436,6 +495,7 @@ async function route() {
     if (c === 'doc') { const d = await api('/docs/' + a[1]); S.docKind = d.kind; renderShell(); const m2 = $('#view'); await viewDoc(m2, d.kind, +a[1]); }
     else if (c === 'novo') await viewDoc(main, a[1], null);
     else if (c === 'danfe') await viewDanfe(main, +a[1]);
+    else if (c === 'naturezas') await viewNat(main, a[1]);
     else if (ENTS[c]) await viewEnt(main, c);
     else if (ROTAS[c]) await ROTAS[c](main, a);
     else main.innerHTML = '<p>Página não encontrada. <a href="#/painel">Voltar ao painel</a></p>';
