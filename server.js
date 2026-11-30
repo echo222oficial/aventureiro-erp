@@ -56,6 +56,8 @@ for (const [n, d] of Object.entries(ENT)) {
   const tem = new Set(db.prepare(`PRAGMA table_info(${n})`).all().map(r => r.name));
   for (const [k, t] of Object.entries(d.f)) if (!tem.has(k)) db.exec(`ALTER TABLE ${n} ADD COLUMN ${k} ${t === 'R' ? 'REAL' : 'TEXT'}`);
 }
+db.exec('CREATE TABLE IF NOT EXISTS notas_recebidas(id INTEGER PRIMARY KEY AUTOINCREMENT,empresa_id INTEGER,criado TEXT,origem_empresa_id INTEGER,origem_doc_id INTEGER,emitente TEXT,emitente_cnpj TEXT,numero INTEGER,data TEXT,total REAL,snap TEXT,status TEXT,manifestado_em TEXT,manifestado_por TEXT)');
+db.exec('CREATE INDEX IF NOT EXISTS ix_rec_emp ON notas_recebidas(empresa_id)');
 db.exec('CREATE INDEX IF NOT EXISTS ix_docs_emp ON docs(empresa_id,kind)');
 db.exec('CREATE INDEX IF NOT EXISTS ix_mov_emp ON estoque_mov(empresa_id,produto_id)');
 
@@ -180,6 +182,15 @@ ${det}
 </nfeDemo>
 `;
 }
+// Entrega automatica: se o destinatario for outra empresa cadastrada aqui (mesmo CNPJ), a nota aparece em "Notas recebidas" dela.
+function entregaRecebida(c, id, cli) {
+  const cnpj = soNum(cli && cli.doc); if (cnpj.length !== 14) return;
+  const alvos = q('SELECT id,cnpj FROM empresas WHERE id<>?', c.emp.id).filter(e => soNum(e.cnpj) === cnpj); if (!alvos.length) return;
+  const o = docCompleto(c, q1('SELECT * FROM docs WHERE id=?', id)); const E = c.emp;
+  o.empresa = { razao: E.razao, fantasia: E.fantasia, cnpj: E.cnpj, ie: E.ie, regime: E.regime, uf: E.uf, cidade: E.cidade, cep: E.cep, endereco: E.endereco, numero: E.numero, bairro: E.bairro, serie: E.serie };
+  delete o.faltas; delete o.avisos; delete o.manifestacao;
+  for (const t of alvos) run('INSERT INTO notas_recebidas(empresa_id,criado,origem_empresa_id,origem_doc_id,emitente,emitente_cnpj,numero,data,total,snap,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)', t.id, agora(), E.id, id, E.razao, soNum(E.cnpj), o.nfe_numero, o.data, o.total, JSON.stringify(o), 'recebida');
+}
 function emitir(c, id) {
   const d = q1('SELECT * FROM docs WHERE id=? AND empresa_id=? AND kind="nfe"', id, c.emp.id);
   if (!d) throw new Erro('Nota não encontrada.', 404);
@@ -205,6 +216,7 @@ function emitir(c, id) {
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   audit(c, 'NF-e de demonstração emitida', `nº ${nnf}`);
+  try { entregaRecebida(c, id, r.cli); } catch (e) { console.error('entrega recebida:', e.message); }
   return { ok: true, nfe_numero: nnf, avisos: r.avisos };
 }
 
@@ -377,14 +389,18 @@ rota('GET', '/api/docs', (c, b, req, m, url) => {
   const k = url.searchParams.get('kind');
   return q(`SELECT d.id,d.kind,d.numero,d.status,d.total,d.data,d.nfe_numero,d.origem_id,cl.razao cliente FROM docs d LEFT JOIN clientes cl ON cl.id=d.cliente_id WHERE d.empresa_id=? ${k ? 'AND d.kind=?' : ''} ORDER BY d.id DESC LIMIT 1000`, ...(k ? [c.emp.id, k] : [c.emp.id]));
 });
-rota('GET', '/api/docs/(\\d+)', (c, b, req, m) => {
-  const d = q1('SELECT * FROM docs WHERE id=? AND empresa_id=?', m[1], c.emp.id); if (!d) throw new Erro('Documento não encontrado.', 404);
+function docCompleto(c, d) {
   const o = docOut(d); delete o.xml; o.tem_xml = !!d.xml;
   o.cliente = d.cliente_id ? q1('SELECT * FROM clientes WHERE id=?', d.cliente_id) : null;
   o.natureza = d.natureza_id ? q1('SELECT * FROM naturezas WHERE id=?', d.natureza_id) : null;
   o.empresa = c.emp; if (d.kind === 'nfe') { const r = checaNfe(c, d); o.faltas = r.faltas; o.avisos = r.avisos; o.cfop = cfopDe(o.natureza, c.emp.uf, o.cliente && o.cliente.uf);
     o.ibscbs = calcIbsCbs(c.emp, o.itens); o.icms = o.itens.map(i => { const r = o.cliente ? q1('SELECT aliquota FROM icms_regras WHERE empresa_id=? AND uf_origem=? AND uf_destino=? AND (grupo_fiscal=? OR grupo_fiscal IS NULL OR grupo_fiscal="") ORDER BY (grupo_fiscal=?) DESC LIMIT 1', c.emp.id, c.emp.uf, o.cliente.uf, i.grupo_fiscal || '', i.grupo_fiscal || '') : null; const al = r && r.aliquota != null ? r.aliquota : null; return { aliq: al, v: al == null ? null : arred(i.subtotal * al / 100) }; }); }
+  o.manifestacao = (q1('SELECT status FROM notas_recebidas WHERE origem_doc_id=? ORDER BY id DESC', d.id) || {}).status || null;
   return o;
+}
+rota('GET', '/api/docs/(\\d+)', (c, b, req, m) => {
+  const d = q1('SELECT * FROM docs WHERE id=? AND empresa_id=?', m[1], c.emp.id); if (!d) throw new Erro('Documento não encontrado.', 404);
+  return docCompleto(c, d);
 });
 rota('POST', '/api/docs', (c, b) => { exige(c, 'vendas'); const k = b.kind; if (!['orc', 'ped', 'nfe'].includes(k)) throw new Erro('Tipo de documento inválido.'); return { id: salvaDoc(c, k, b) }; });
 rota('PUT', '/api/docs/(\\d+)', (c, b, req, m) => { exige(c, 'vendas'); const d = q1('SELECT kind FROM docs WHERE id=? AND empresa_id=?', m[1], c.emp.id); if (!d) throw new Erro('Documento não encontrado.', 404); return { id: salvaDoc(c, d.kind, b, +m[1]) }; });
@@ -430,6 +446,20 @@ rota('POST', '/api/financeiro/(\\d+)/baixar', (c, b, req, m) => {
   exec('UPDATE financeiro SET status="pago",pago_em=? WHERE id=?', b.data || hoje(), f.id); audit(c, 'Baixa de lançamento', `#${f.id} ${f.descricao}`); return { ok: true };
 });
 rota('POST', '/api/financeiro/(\\d+)/estornar', (c, b, req, m) => { exige(c, 'financeiro'); exec('UPDATE financeiro SET status="aberto",pago_em=NULL WHERE id=? AND empresa_id=? AND status="pago"', m[1], c.emp.id); audit(c, 'Baixa estornada', '#' + m[1]); return { ok: true }; });
+
+// notas recebidas (destinatario) + manifestacao (DEMONSTRACAO: nao envia nada a SEFAZ)
+const MAN = { ciencia: 'Ciência da operação', confirmada: 'Confirmação da operação', desconhecida: 'Desconhecimento da operação', nao_realizada: 'Operação não realizada' };
+rota('GET', '/api/recebidas', (c) => q('SELECT id,criado,emitente,emitente_cnpj,numero,data,total,status,manifestado_em,manifestado_por FROM notas_recebidas WHERE empresa_id=? ORDER BY id DESC LIMIT 500', c.emp.id));
+rota('GET', '/api/recebidas/(\\d+)', (c, b, req, m) => { const r = q1('SELECT * FROM notas_recebidas WHERE id=? AND empresa_id=?', m[1], c.emp.id); if (!r) throw new Erro('Nota não encontrada.', 404); return { ...r, snap: jp(r.snap, {}) }; });
+rota('POST', '/api/recebidas/(\\d+)/manifestar', (c, b, req, m) => {
+  exige(c, 'financeiro'); const r = q1('SELECT * FROM notas_recebidas WHERE id=? AND empresa_id=?', m[1], c.emp.id); if (!r) throw new Erro('Nota não encontrada.', 404);
+  if (!MAN[b.tipo]) throw new Erro('Escolha uma opção de manifestação.');
+  if (b.tipo === 'ciencia' && r.status !== 'recebida') throw new Erro('Esta nota já tem uma manifestação.');
+  exec('UPDATE notas_recebidas SET status=?,manifestado_em=?,manifestado_por=? WHERE id=?', b.tipo, agora(), c.user.nome, r.id);
+  audit(c, 'Manifestação do destinatário (demonstração)', `NF-e nº ${r.numero} de ${r.emitente}: ${MAN[b.tipo]}`);
+  run('INSERT INTO auditoria(empresa_id,user_id,usuario,acao,detalhe,quando) VALUES(?,?,?,?,?,?)', r.origem_empresa_id, c.user.id, c.user.nome, 'Destinatário se manifestou (demonstração)', `NF-e nº ${r.numero}: ${MAN[b.tipo]}`, agora());
+  return { ok: true, status: b.tipo };
+});
 
 // estoque
 rota('GET', '/api/estoque', (c) => q('SELECT p.id,p.sku,p.descricao,p.un,p.est_min,p.custo,COALESCE(SUM(m.qtd),0) saldo FROM produtos p LEFT JOIN estoque_mov m ON m.produto_id=p.id WHERE p.empresa_id=? GROUP BY p.id ORDER BY p.descricao', c.emp.id));

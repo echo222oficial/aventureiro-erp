@@ -196,7 +196,7 @@ async function viewDoc(main, kind, id) {
   let it = (d.itens || []).map(x => ({ ...x })); if (!it.length) it.push({ descricao: '', qtd: 1, preco: '' });
   const st = D.st[d.status] || [d.status, ''];
   const opt = (arr, v, lab) => arr.map(x => `<option value="${x.id}" ${x.id == v ? 'selected' : ''}>${esc(lab(x))}</option>`).join('');
-  main.innerHTML = `<div class="row"><h1 class="sp">${D.um}${d.id ? ' nº ' + (d.nfe_numero || d.numero) : ' — novo'} <span class="tag ${st[1]}">${esc(st[0])}</span></h1><a class="btn sm" href="#/${kind}">← Voltar</a></div>
+  main.innerHTML = `<div class="row"><h1 class="sp">${D.um}${d.id ? ' nº ' + (d.nfe_numero || d.numero) : ' — novo'} <span class="tag ${st[1]}">${esc(st[0])}</span>${d.manifestacao ? ` <span class="tag ${(STREC[d.manifestacao] || [])[1] || ''}" title="Resposta do destinatário (demonstração)">Destinatário: ${esc((STREC[d.manifestacao] || [d.manifestacao])[0])}</span>` : ''}</h1><a class="btn sm" href="#/${kind}">← Voltar</a></div>
   ${kind === 'nfe' ? '<div class="demo">SEM VALOR FISCAL - DEMONSTRAÇÃO. Esta nota não é válida e não vai à SEFAZ.</div>' : ''}
   <div id="msg"></div>
   <div id="rasc" class="mut" style="font-size:.75rem;min-height:1rem"></div>
@@ -289,14 +289,40 @@ async function viewDoc(main, kind, id) {
   }
   if (d.origem_id) { const a = document.createElement('a'); a.className = 'btn'; a.href = '#/doc/' + d.origem_id; a.textContent = 'Ver documento de origem'; A.append(a); }
 }
-async function viewDanfe(main, id) {
-  const d = await api('/docs/' + id), e = d.empresa, c = d.cliente || {}, n = d.natureza || {}, fr = d.frete || {}, pg = d.pagamento || {}; if (d.kind !== 'nfe') return main.innerHTML = '<p>Só notas têm DANFE.</p>';
+const STREC = { recebida: ['Aguardando', 'warn'], ciencia: ['Ciência dada', 'gold'], confirmada: ['Confirmada', 'ok'], desconhecida: ['Desconhecida', 'bad'], nao_realizada: ['Não realizada', 'bad'] };
+async function viewRecebidas(main, id) {
+  if (id) return viewRecebida(main, +id);
+  const rows = await api('/recebidas');
+  main.innerHTML = `<h1>Notas recebidas</h1><div class="aviso"><b>Demonstração.</b> Aqui aparecem sozinhas as notas que outro emitente fez contra o CNPJ desta empresa. Você vê a DANFE e pode confirmar ou recusar. Hoje isso vale entre empresas cadastradas neste sistema, e a resposta fica registrada só aqui. Na versão real, a API do emissor busca as notas na SEFAZ e envia a manifestação com o certificado digital do cliente.</div>
+  <div class="tw"><table><tr><th>Nº</th><th>Emitente</th><th>Data</th><th class="r">Total</th><th>Situação</th></tr>${rows.map(r => { const s = STREC[r.status] || [r.status, '']; return `<tr class="cl" data-id="${r.id}"><td>${r.numero || '—'}</td><td>${esc(r.emitente)}<br><small class="mut">${fcnpj(r.emitente_cnpj)}</small></td><td>${fdate(r.data)}</td><td class="r">${money(r.total)}</td><td><span class="tag ${s[1]}">${esc(s[0])}</span></td></tr>`; }).join('') || '<tr><td colspan="5" class="mut">Nenhuma nota recebida ainda. Quando uma empresa cadastrada aqui emitir uma nota para o CNPJ desta empresa, ela aparece nesta lista.</td></tr>'}</table></div>`;
+  $$('tr.cl', main).forEach(tr => tr.onclick = () => location.hash = '#/recebidas/' + tr.dataset.id);
+}
+async function viewRecebida(main, id) {
+  const r = await api('/recebidas/' + id), d = r.snap || {}, st = STREC[r.status] || [r.status, ''];
+  main.innerHTML = `<div class="row"><h1 class="sp">NF-e nº ${r.numero || '—'} recebida <span class="tag ${st[1]}">${esc(st[0])}</span></h1><a class="btn sm" href="#/recebidas">← Voltar</a></div>
+  <div class="demo">SEM VALOR FISCAL - DEMONSTRAÇÃO. A resposta abaixo fica registrada só neste sistema e não é enviada à SEFAZ nem à Receita.</div>
+  <div class="card"><p><b>${esc(r.emitente)}</b> · ${fcnpj(r.emitente_cnpj)}<br>Emitida em ${fdate(r.data)} · Total <b>${money(r.total)}</b></p>
+  <div class="tw"><table><tr><th>Produto</th><th class="r">Qtd</th><th class="r">V. unit.</th><th class="r">Subtotal</th></tr>${(d.itens || []).map(i => `<tr><td>${esc(i.descricao)}</td><td class="r">${i.qtd}</td><td class="r">${money(i.preco)}</td><td class="r">${money(i.subtotal)}</td></tr>`).join('')}</table></div>
+  ${r.manifestado_em ? `<p class="mut">Última resposta: <b>${esc(st[0])}</b> por ${esc(r.manifestado_por)} em ${esc(r.manifestado_em)}.</p>` : '<p class="mut">Ainda sem resposta. Confira os itens e a DANFE antes de responder.</p>'}
+  <div class="row" id="ac"></div></div>`;
+  const A = $('#ac', main), b = (t, cls, fn) => { const x = document.createElement('button'); x.className = 'btn ' + cls; x.textContent = t; x.onclick = () => rodando(x, async () => { try { await fn(); } catch (e) { falha(e); } }); A.append(x); };
+  b('Ver DANFE / PDF', '', async () => { location.hash = '#/danfer/' + id; });
+  if (pode('financeiro')) {
+    const man = tipo => async () => { await api(`/recebidas/${id}/manifestar`, { m: 'POST', b: { tipo } }); toast('Resposta registrada (demonstração).', 'ok'); route(); };
+    if (r.status === 'recebida') b('Dar ciência', '', man('ciencia'));
+    b('Confirmar operação', 'gold', man('confirmada'));
+    b('Não reconheço (desconhecimento)', 'red', async () => { await new Promise(ok => confirma('Registrar que você NÃO reconhece esta operação?', ok, 'Registrar')); await man('desconhecida')(); });
+    b('Operação não realizada', 'red', async () => { await new Promise(ok => confirma('Registrar que a operação NÃO foi realizada?', ok, 'Registrar')); await man('nao_realizada')(); });
+  }
+}
+async function viewDanfe(main, id, rec) {
+  const d = rec ? (await api('/recebidas/' + id)).snap : await api('/docs/' + id), e = d.empresa, c = d.cliente || {}, n = d.natureza || {}, fr = d.frete || {}, pg = d.pagamento || {}; if (d.kind !== 'nfe') return main.innerHTML = '<p>Só notas têm DANFE.</p>';
   const ic = d.icms || []; const baseIc = d.itens.reduce((s, i, k) => s + (ic[k] && ic[k].aliq != null ? i.subtotal : 0), 0), valIc = ic.reduce((s, x) => s + (x && x.v || 0), 0), temIc = ic.some(x => x && x.aliq != null);
   const ib = d.ibscbs || { simples: false, tot: {} };
   const emit = d.status === 'emitida'; const prod = d.itens.reduce((s, i) => s + i.subtotal, 0), vf = num(fr.valor_frete);
   const parc = Math.max(1, parseInt(pg.parcelas) || 1); const dup = []; for (let p = 0; p < parc; p++) { const dt = new Date((pg.primeiro_venc || hoje()) + 'T12:00:00Z'); dt.setUTCMonth(dt.getUTCMonth() + p); dup.push(`<span class="bx" style="display:inline-block">${p + 1}/${parc} — ${fdate(dt.toISOString().slice(0, 10))} — ${money(d.total / parc)}</span>`); }
   const B = (l, v, w = '') => `<div class="bx" style="${w ? 'width:' + w : 'flex:1'}"><small>${l}</small><b>${esc(v) || '&nbsp;'}</b></div>`;
-  main.innerHTML = `<div class="row hide-print"><a class="btn sm" href="#/doc/${id}">← Voltar</a><span class="sp"></span><button class="btn gold" id="pr">Imprimir / Salvar como PDF</button></div>
+  main.innerHTML = `<div class="row hide-print"><a class="btn sm" href="${rec ? '#/recebidas/' + id : '#/doc/' + id}">← Voltar</a><span class="sp"></span><button class="btn gold" id="pr">Imprimir / Salvar como PDF</button></div>
   <p class="mut hide-print">Dica: na janela de impressão escolha “Salvar como PDF”. O documento é uma DEMONSTRAÇÃO sem valor fiscal.</p>
   <div class="danfe"><div class="wm">SEM VALOR FISCAL<br>DEMONSTRAÇÃO</div><div class="faixa">SEM VALOR FISCAL - DEMONSTRAÇÃO${emit ? '' : ' — PRÉVIA (NÃO EMITIDA)'}</div>
   <div class="gr"><div class="bx" style="flex:2"><small>Emitente</small><b style="font-size:13px">${esc(e.razao)}</b><br>${esc(e.endereco)} ${esc(e.numero)} ${esc(e.bairro)} — ${esc(e.cidade)}/${esc(e.uf)}<br>CNPJ ${fcnpj(e.cnpj) || 'A VALIDAR'}</div>
@@ -488,7 +514,7 @@ function viewPend(main) {
 }
 
 // ---------- casca ----------
-const MENU = [['painel', 'Painel', '◈'], 'Vendas', ['orc', 'Orçamentos', '✎'], ['ped', 'Pedidos', '▤'], ['nfe', 'Notas (demo)', '▣'], ['clientes', 'Clientes', '☻'], ['produtos', 'Produtos', '◆'], 'Gestão', ['financeiro', 'Financeiro', '$'], ['estoque', 'Compras e estoque', '▦'], ['relatorios', 'Relatórios', '▥'], 'Fiscal', ['naturezas', 'Naturezas e CFOP', '§'], ['icms_regras', 'Editor de ICMS', '%'], 'Conta', ['assinatura', 'Assinatura', '★'], ['chamados', 'Suporte', '?'], ['auditoria', 'Auditoria', '☰'], ['equipe', 'Equipe', '☺'], ['empresa', 'Empresa', '⌂'], ['pendencias', 'Pendências', '!']];
+const MENU = [['painel', 'Painel', '◈'], 'Vendas', ['orc', 'Orçamentos', '✎'], ['ped', 'Pedidos', '▤'], ['nfe', 'Notas (demo)', '▣'], ['clientes', 'Clientes', '☻'], ['produtos', 'Produtos', '◆'], 'Gestão', ['financeiro', 'Financeiro', '$'], ['estoque', 'Compras e estoque', '▦'], ['recebidas', 'Notas recebidas', '⇩'], ['relatorios', 'Relatórios', '▥'], 'Fiscal', ['naturezas', 'Naturezas e CFOP', '§'], ['icms_regras', 'Editor de ICMS', '%'], 'Conta', ['assinatura', 'Assinatura', '★'], ['chamados', 'Suporte', '?'], ['auditoria', 'Auditoria', '☰'], ['equipe', 'Equipe', '☺'], ['empresa', 'Empresa', '⌂'], ['pendencias', 'Pendências', '!']];
 const BAR = [['painel', 'Painel', '◈'], ['orc', 'Vendas', '✎'], ['nfe', 'Notas', '▣'], ['financeiro', 'Financeiro', '$']];
 function cur() { return (location.hash.replace(/^#\//, '') || 'painel').split('/')[0]; }
 function aplicaTema() { document.documentElement.dataset.tema = store.get('tema') === 'claro' ? 'claro' : 'escuro'; }
@@ -496,7 +522,7 @@ aplicaTema();
 function menuAtual() { return S.dono ? MENU.concat(['Dono do sistema', ['donochamados', 'Chamados de todas as empresas', '★']]) : MENU; }
 function renderShell() {
   const c = cur(), emp = S.empresas.map(e => `<option value="${e.id}" ${e.id == S.eid ? 'selected' : ''}>${esc(e.fantasia || e.razao)}</option>`).join('') + '<option value="novo">+ Nova empresa…</option>';
-  const ativo = k => c === k || (c === 'doc' || c === 'novo' ? (S.docKind === k) : false) || (c === 'danfe' && k === 'nfe');
+  const ativo = k => c === k || (c === 'doc' || c === 'novo' ? (S.docKind === k) : false) || (c === 'danfe' && k === 'nfe') || (c === 'danfer' && k === 'recebidas');
   $('#app').innerHTML = `<div id="shell"><nav id="side"><div class="logo">AVENTUREIRO ERP<small>versão de teste</small></div>${menuAtual().map(m => typeof m === 'string' ? `<div class="sec">${m}</div>` : `<a class="nv ${ativo(m[0]) ? 'on' : ''}" href="#/${m[0]}"><span>${m[2]}</span>${m[1]}</a>`).join('')}<div class="sec">Sessão</div><a class="nv" href="#" id="sair"><span>⏻</span>Sair</a></nav>
   <div id="main"><div id="top"><select id="sel">${emp}</select><span class="tag gold">${esc(S.perfil)}</span><span class="sp"></span><button class="btn sm" id="tema" type="button" title="Trocar entre tela preta e tela branca">${store.get('tema') === 'claro' ? '☾ Tela preta' : '☀ Tela branca'}</button><span class="mut" style="font-size:.8rem">${esc(S.user.nome)}</span></div><div class="demo">VERSÃO DE TESTE — SEM VALOR FISCAL - DEMONSTRAÇÃO. Dados fictícios. Nenhuma nota real e nenhuma cobrança real.</div><div id="view"></div></div></div>
   <nav id="bar">${BAR.map(m => `<a href="#/${m[0]}" class="${ativo(m[0]) || (m[0] === 'orc' && ['orc', 'ped'].includes(S.docKind)) ? 'on' : ''}"><b>${m[2]}</b>${m[1]}</a>`).join('')}<a href="#" id="mais"><b>☰</b>Mais</a></nav>`;
@@ -523,7 +549,7 @@ function viewLogin() {
     $('#go').onclick = go; $$('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') go(); });
   }; des();
 }
-const ROTAS = { painel: m => viewPainel(m), orc: m => viewDocs(m, 'orc'), ped: m => viewDocs(m, 'ped'), nfe: m => viewDocs(m, 'nfe'), financeiro: (m, a) => viewFin(m, a[1]), estoque: m => viewEstoque(m), relatorios: m => viewRel(m), assinatura: m => viewAssin(m), chamados: m => viewChamados(m), donochamados: m => viewDono(m), auditoria: m => viewAud(m), equipe: m => viewEquipe(m), empresa: m => viewEmpresa(m), pendencias: m => viewPend(m) };
+const ROTAS = { recebidas: (m, a) => viewRecebidas(m, a[1]), painel: m => viewPainel(m), orc: m => viewDocs(m, 'orc'), ped: m => viewDocs(m, 'ped'), nfe: m => viewDocs(m, 'nfe'), financeiro: (m, a) => viewFin(m, a[1]), estoque: m => viewEstoque(m), relatorios: m => viewRel(m), assinatura: m => viewAssin(m), chamados: m => viewChamados(m), donochamados: m => viewDono(m), auditoria: m => viewAud(m), equipe: m => viewEquipe(m), empresa: m => viewEmpresa(m), pendencias: m => viewPend(m) };
 let tok = 0;
 async function route() {
   if (!S.user) return; if (!S.eid) return novaEmpresa(true);
@@ -534,6 +560,7 @@ async function route() {
     if (c === 'doc') { const d = await api('/docs/' + a[1]); S.docKind = d.kind; renderShell(); const m2 = $('#view'); await viewDoc(m2, d.kind, +a[1]); }
     else if (c === 'novo') await viewDoc(main, a[1], null);
     else if (c === 'danfe') await viewDanfe(main, +a[1]);
+    else if (c === 'danfer') await viewDanfe(main, +a[1], true);
     else if (c === 'naturezas') await viewNat(main, a[1]);
     else if (ENTS[c]) await viewEnt(main, c);
     else if (ROTAS[c]) await ROTAS[c](main, a);
