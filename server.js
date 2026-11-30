@@ -219,10 +219,22 @@ rota('POST', '/api/auth/entrar', (c, b, req) => {
   c.setUser = u.id; return { ok: true };
 });
 rota('POST', '/api/auth/sair', (c, b, req) => { const t = cookies(req).sid; if (t) exec('DELETE FROM sessions WHERE token=?', t); c.clearCookie = true; return { ok: true }; });
+const ehDono = u => !!u && u.id === (q1('SELECT MIN(id) AS i FROM users') || {}).i;
+rota('GET', '/api/dono/chamados', (c) => {
+  if (!ehDono(c.user)) throw new Erro('Somente o dono do sistema pode ver os chamados de todas as empresas.', 403);
+  return q('SELECT ch.id,ch.criado,ch.assunto,ch.mensagem,ch.status,ch.resposta,ch.autor,e.fantasia AS empresa,e.razao AS razao FROM chamados ch LEFT JOIN empresas e ON e.id=ch.empresa_id ORDER BY ch.id DESC');
+});
+rota('POST', '/api/dono/chamados/(\\d+)/responder', (c, b, req, m) => {
+  if (!ehDono(c.user)) throw new Erro('Somente o dono do sistema pode responder aqui.', 403);
+  const ch = q1('SELECT id,empresa_id FROM chamados WHERE id=?', m[1]); if (!ch) throw new Erro('Chamado não encontrado.', 404);
+  exec('UPDATE chamados SET resposta=?,status=? WHERE id=?', String(b.resposta || ''), b.fechar ? 'fechado' : 'respondido', ch.id);
+  run('INSERT INTO auditoria(empresa_id,user_id,usuario,acao,detalhe,quando) VALUES(?,?,?,?,?,?)', ch.empresa_id, c.user.id, c.user.nome, 'Chamado respondido pelo dono do sistema', '#' + ch.id, agora());
+  return { ok: true };
+});
 rota('GET', '/api/eu', (c) => {
   if (!c.user) return { user: null, codigo: !!CODIGO };
   const empresas = q('SELECT e.id,e.razao,e.fantasia,e.cnpj,e.uf,e.status_assin,m.perfil FROM membros m JOIN empresas e ON e.id=m.empresa_id WHERE m.user_id=? ORDER BY e.id', c.user.id);
-  return { user: c.user, empresas, codigo: !!CODIGO };
+  return { user: c.user, empresas, codigo: !!CODIGO, dono: ehDono(c.user) };
 });
 rota('POST', '/api/empresas', (c, b) => { if (!c.user) throw new Erro('Faça login.', 401); return { id: criaEmpresa(c, b) }; });
 rota('GET', '/api/empresa', (c) => { const e = { ...c.emp }; e.perfil = c.perfil; e.bloqueio = emissaoLiberada(c.emp); return e; });
@@ -486,7 +498,7 @@ const server = http.createServer(async (req, res) => {
       for (const [mt, re, fn] of R) if (mt === req.method && (m = re.exec(url.pathname))) { achou = fn; break; }
       if (!achou) throw new Erro('Endereço não encontrado.', 404);
       const publico = ['/api/saude', '/api/auth/registrar', '/api/auth/entrar', '/api/auth/sair', '/api/eu', '/api/empresas'];
-      if (!publico.includes(url.pathname)) {
+      if (!publico.includes(url.pathname) && !url.pathname.startsWith('/api/dono/')) {
         if (!c.user) throw new Erro('Sua sessão expirou. Entre novamente.', 401);
         const eid = +(req.headers['x-empresa'] || url.searchParams.get('e') || 0);
         const mem = eid && q1('SELECT m.perfil FROM membros m WHERE m.empresa_id=? AND m.user_id=?', eid, c.user.id);
