@@ -30,7 +30,7 @@ class Erro extends Error { constructor(m, c = 400, extra) { super(m); this.c = c
 // ---------- entidades simples (CRUD generico) ----------
 const ENT = {
   clientes: { f: { papel: 'T', tipo: 'T', doc: 'T', razao: 'T', fantasia: 'T', ie: 'T', ind_ie: 'T', uf: 'T', cidade: 'T', cep: 'T', endereco: 'T', numero: 'T', bairro: 'T', email: 'T', fone: 'T' }, req: { razao: 'Razão social / nome' }, area: 'vendas' },
-  produtos: { f: { sku: 'T', descricao: 'T', un: 'T', preco: 'R', custo: 'R', categoria: 'T', grupo_fiscal: 'T', est_min: 'R', origem: 'T', cest: 'T', ncm: 'T' }, req: { descricao: 'Descrição' }, area: 'vendas' },
+  produtos: { f: { sku: 'T', descricao: 'T', un: 'T', preco: 'R', custo: 'R', categoria: 'T', grupo_fiscal: 'T', est_min: 'R', origem: 'T', cest: 'T', ncm: 'T', cst_ibscbs: 'T', cclasstrib: 'T' }, req: { descricao: 'Descrição' }, area: 'vendas' },
   naturezas: { f: { nome: 'T', tipo: 'T', cfop_interno: 'T', cfop_inter: 'T', cfop_exterior: 'T', cst: 'T', obs: 'T', validado: 'R' }, req: { nome: 'Nome da natureza' }, area: 'fiscal' },
   ncm_tab: { f: { codigo: 'T', descricao: 'T' }, req: { codigo: 'Código NCM' }, area: 'fiscal' },
   cfop_tab: { f: { codigo: 'T', descricao: 'T' }, req: { codigo: 'Código CFOP' }, area: 'fiscal' },
@@ -51,6 +51,10 @@ for (const [n, d] of Object.entries(ENT)) {
   const cols = Object.entries(d.f).map(([k, t]) => `${k} ${t === 'R' ? 'REAL' : 'TEXT'}`).join(',');
   db.exec(`CREATE TABLE IF NOT EXISTS ${n}(id INTEGER PRIMARY KEY AUTOINCREMENT,empresa_id INTEGER,criado TEXT,${cols})`);
   db.exec(`CREATE INDEX IF NOT EXISTS ix_${n}_emp ON ${n}(empresa_id)`);
+}
+for (const [n, d] of Object.entries(ENT)) {
+  const tem = new Set(db.prepare(`PRAGMA table_info(${n})`).all().map(r => r.name));
+  for (const [k, t] of Object.entries(d.f)) if (!tem.has(k)) db.exec(`ALTER TABLE ${n} ADD COLUMN ${k} ${t === 'R' ? 'REAL' : 'TEXT'}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS ix_docs_emp ON docs(empresa_id,kind)');
 db.exec('CREATE INDEX IF NOT EXISTS ix_mov_emp ON estoque_mov(empresa_id,produto_id)');
@@ -97,7 +101,7 @@ function calcItens(c, itens) {
   return (Array.isArray(itens) ? itens : []).filter(i => i && (i.descricao || i.produto_id)).map(i => {
     let p = i.produto_id ? q1('SELECT * FROM produtos WHERE id=? AND empresa_id=?', i.produto_id, c.emp.id) : null;
     const qtd = num(i.qtd) || 0, preco = i.preco === '' || i.preco == null ? num(p && p.preco) : num(i.preco);
-    return { produto_id: p ? p.id : null, sku: p ? p.sku : (i.sku || ''), descricao: i.descricao || (p && p.descricao) || '', un: i.un || (p && p.un) || 'UN', ncm: i.ncm || (p && p.ncm) || '', grupo_fiscal: (p && p.grupo_fiscal) || '', qtd, preco, subtotal: arred(qtd * preco) };
+    return { produto_id: p ? p.id : null, sku: p ? p.sku : (i.sku || ''), descricao: i.descricao || (p && p.descricao) || '', un: i.un || (p && p.un) || 'UN', ncm: i.ncm || (p && p.ncm) || '', grupo_fiscal: (p && p.grupo_fiscal) || '', cst_ibscbs: (p && p.cst_ibscbs) || '', cclasstrib: (p && p.cclasstrib) || '', qtd, preco, subtotal: arred(qtd * preco) };
   });
 }
 function salvaDoc(c, kind, b, id) {
@@ -122,6 +126,14 @@ function cfopDe(nat, ufEmit, ufDest) {
   if (ufDest === 'EX') return nat.cfop_exterior || '';
   return (ufEmit && ufDest && ufEmit === ufDest ? nat.cfop_interno : nat.cfop_inter) || '';
 }
+// IBS/CBS: aliquotas de TESTE de 2026 (CBS 0,9% e IBS 0,1%). Demonstracao, a validar com o contador.
+const IBS_TESTE = 0.1, CBS_TESTE = 0.9;
+const ehSimples = e => /simples/i.test((e && e.regime) || '');
+function calcIbsCbs(e, itens) {
+  const simples = ehSimples(e); let bc = 0, vi = 0, vc = 0;
+  const lin = itens.map(i => { const b = i.subtotal || 0, a = simples ? null : arred(b * IBS_TESTE / 100), cb = simples ? null : arred(b * CBS_TESTE / 100); bc += b; if (a) vi += a; if (cb) vc += cb; return { cst: i.cst_ibscbs || '', cclass: i.cclasstrib || '', vBC: b, vIBS: a, vCBS: cb }; });
+  return { simples, itens: lin, tot: { vBC: arred(bc), vIBS: simples ? null : arred(vi), vCBS: simples ? null : arred(vc) }, pIBS: IBS_TESTE, pCBS: CBS_TESTE };
+}
 function checaNfe(c, d) {
   const e = c.emp, cli = q1('SELECT * FROM clientes WHERE id=? AND empresa_id=?', d.cliente_id, e.id), nat = d.natureza_id ? q1('SELECT * FROM naturezas WHERE id=? AND empresa_id=?', d.natureza_id, e.id) : null;
   const itens = jp(d.itens, []), pag = jp(d.pagamento, {}), faltas = [], avisos = [];
@@ -131,7 +143,7 @@ function checaNfe(c, d) {
   if (!cli) faltas.push('Escolha o destinatário (cliente).');
   else { if (!soNum(cli.doc)) faltas.push('Destinatário sem CNPJ/CPF.'); if (!cli.uf) faltas.push('Destinatário sem UF.'); }
   if (!itens.length) faltas.push('Adicione pelo menos um produto.');
-  itens.forEach((i, n) => { if (!(i.qtd > 0)) faltas.push(`Item ${n + 1}: quantidade deve ser maior que zero.`); if (!i.ncm) avisos.push(`Item ${n + 1} (${i.descricao}): NCM A VALIDAR.`); });
+  itens.forEach((i, n) => { if (!(i.qtd > 0)) faltas.push(`Item ${n + 1}: quantidade deve ser maior que zero.`); if (!i.ncm) avisos.push(`Item ${n + 1} (${i.descricao}): NCM A VALIDAR.`); if (!i.cst_ibscbs || !i.cclasstrib) avisos.push(`Item ${n + 1} (${i.descricao}): CST e cClassTrib do IBS/CBS A VALIDAR (preencha no cadastro do produto).`); });
   if (!nat) faltas.push('Escolha a natureza da operação.');
   else { const cf = cfopDe(nat, e.uf, cli && cli.uf); if (!cf) faltas.push(`A natureza "${nat.nome}" não tem CFOP para esta operação (${cli && cli.uf === e.uf ? 'interna' : 'interestadual'}). Preencha em Naturezas.`); if (!nat.validado) avisos.push('Cenário fiscal PENDENTE DE VALIDAÇÃO CONTÁBIL.'); }
   if (!pag.forma) faltas.push('Informe a forma de pagamento.');
@@ -139,19 +151,20 @@ function checaNfe(c, d) {
 }
 function xmlNfe(c, d, cli, nat, itens, pag, nnf) {
   const e = c.emp, fr = jp(d.frete, {}), ufE = e.uf, ufD = cli.uf, cf = cfopDe(nat, ufE, ufD) || 'A VALIDAR';
-  let tot = 0, totIcms = 0;
+  let tot = 0, totIcms = 0; const ib = calcIbsCbs(e, itens);
   const det = itens.map((i, n) => {
     const regra = q1('SELECT aliquota FROM icms_regras WHERE empresa_id=? AND uf_origem=? AND uf_destino=? AND (grupo_fiscal=? OR grupo_fiscal IS NULL OR grupo_fiscal="") ORDER BY (grupo_fiscal=?) DESC LIMIT 1', e.id, ufE, ufD, i.grupo_fiscal || '', i.grupo_fiscal || '');
     const aliq = regra && regra.aliquota != null ? regra.aliquota : null, v = aliq == null ? null : arred(i.subtotal * aliq / 100);
     tot += i.subtotal; if (v) totIcms += v;
     return `    <det nItem="${n + 1}">
       <prod><cProd>${esc(i.sku || i.produto_id || n + 1)}</cProd><xProd>${esc(i.descricao)}</xProd><NCM>${esc(i.ncm || 'A VALIDAR')}</NCM><CFOP>${esc(cf)}</CFOP><uCom>${esc(i.un)}</uCom><qCom>${i.qtd}</qCom><vUnCom>${i.preco.toFixed(2)}</vUnCom><vProd>${i.subtotal.toFixed(2)}</vProd></prod>
-      <imposto><ICMS><CST>${esc(nat.cst || 'A VALIDAR')}</CST><pICMS>${aliq == null ? 'A VALIDAR' : aliq}</pICMS><vICMS>${v == null ? 'A VALIDAR' : v.toFixed(2)}</vICMS></ICMS></imposto>
+      <imposto><ICMS><CST>${esc(nat.cst || 'A VALIDAR')}</CST><pICMS>${aliq == null ? 'A VALIDAR' : aliq}</pICMS><vICMS>${v == null ? 'A VALIDAR' : v.toFixed(2)}</vICMS></ICMS>
+        <IBSCBS><CST>${esc(i.cst_ibscbs || 'A VALIDAR')}</CST><cClassTrib>${esc(i.cclasstrib || 'A VALIDAR')}</cClassTrib>${ib.simples ? '<obs>Simples Nacional: campos conforme NT 2026.005, a validar com o contador</obs>' : `<gIBSCBS><vBC>${ib.itens[n].vBC.toFixed(2)}</vBC><gIBSUF><pIBSUF>${ib.pIBS.toFixed(2)}</pIBSUF><vIBSUF>${ib.itens[n].vIBS.toFixed(2)}</vIBSUF></gIBSUF><gIBSMun><pIBSMun>0.00</pIBSMun><vIBSMun>0.00</vIBSMun></gIBSMun><vIBS>${ib.itens[n].vIBS.toFixed(2)}</vIBS><gCBS><pCBS>${ib.pCBS.toFixed(2)}</pCBS><vCBS>${ib.itens[n].vCBS.toFixed(2)}</vCBS></gCBS></gIBSCBS>`}</IBSCBS></imposto>
     </det>`;
   }).join('\n');
   const vFrete = num(fr.valor_frete);
   return `<?xml version="1.0" encoding="UTF-8"?>
-<!-- SEM VALOR FISCAL - DEMONSTRACAO. Este arquivo NAO e uma NF-e valida. Nao foi assinado nem enviado a SEFAZ. -->
+<!-- SEM VALOR FISCAL - DEMONSTRACAO. Este arquivo NAO e uma NF-e valida. Nao foi assinado nem enviado a SEFAZ. IBS/CBS com aliquotas de TESTE 2026 (CBS 0,9% / IBS 0,1%), a validar com o contador. -->
 <nfeDemo>
   <aviso>SEM VALOR FISCAL - DEMONSTRACAO</aviso>
   <infNFe>
@@ -159,7 +172,7 @@ function xmlNfe(c, d, cli, nat, itens, pag, nnf) {
     <emit><CNPJ>${esc(soNum(e.cnpj))}</CNPJ><xNome>${esc(e.razao)}</xNome><IE>${esc(e.ie || 'A VALIDAR')}</IE><CRT>${esc(e.regime)}</CRT><UF>${esc(ufE)}</UF></emit>
     <dest><doc>${esc(soNum(cli.doc))}</doc><xNome>${esc(cli.razao)}</xNome><IE>${esc(cli.ie || '')}</IE><indIEDest>${esc(cli.ind_ie || '9')}</indIEDest><UF>${esc(ufD)}</UF></dest>
 ${det}
-    <total><vProd>${tot.toFixed(2)}</vProd><vFrete>${vFrete.toFixed(2)}</vFrete><vICMS>${totIcms ? totIcms.toFixed(2) : 'A VALIDAR'}</vICMS><vNF>${(tot + vFrete).toFixed(2)}</vNF></total>
+    <total><vProd>${tot.toFixed(2)}</vProd><vFrete>${vFrete.toFixed(2)}</vFrete><vICMS>${totIcms ? totIcms.toFixed(2) : 'A VALIDAR'}</vICMS><vNF>${(tot + vFrete).toFixed(2)}</vNF>${ib.simples ? '<IBSCBSTot><obs>Simples Nacional: totais conforme NT 2026.005, a validar</obs></IBSCBSTot>' : `<IBSCBSTot><vBCIBSCBS>${ib.tot.vBC.toFixed(2)}</vBCIBSCBS><gIBS><vIBS>${ib.tot.vIBS.toFixed(2)}</vIBS></gIBS><gCBS><vCBS>${ib.tot.vCBS.toFixed(2)}</vCBS></gCBS></IBSCBSTot>`}</total>
     <transp><modFrete>${esc(fr.modalidade || '9')}</modFrete><transporta>${esc(fr.transportadora || '')}</transporta><veiculo><placa>${esc(fr.placa || '')}</placa></veiculo><vol><qVol>${esc(fr.volumes || '')}</qVol><pesoB>${esc(fr.peso_b || '')}</pesoB><pesoL>${esc(fr.peso_l || '')}</pesoL></vol></transp>
     <pag><forma>${esc(pag.forma)}</forma><parcelas>${esc(pag.parcelas || 1)}</parcelas></pag>
     <infAdic><infCpl>SEM VALOR FISCAL - DEMONSTRACAO. ${esc(d.obs || '')}</infCpl></infAdic>
@@ -370,7 +383,7 @@ rota('GET', '/api/docs/(\\d+)', (c, b, req, m) => {
   o.cliente = d.cliente_id ? q1('SELECT * FROM clientes WHERE id=?', d.cliente_id) : null;
   o.natureza = d.natureza_id ? q1('SELECT * FROM naturezas WHERE id=?', d.natureza_id) : null;
   o.empresa = c.emp; if (d.kind === 'nfe') { const r = checaNfe(c, d); o.faltas = r.faltas; o.avisos = r.avisos; o.cfop = cfopDe(o.natureza, c.emp.uf, o.cliente && o.cliente.uf);
-    o.icms = o.itens.map(i => { const r = o.cliente ? q1('SELECT aliquota FROM icms_regras WHERE empresa_id=? AND uf_origem=? AND uf_destino=? AND (grupo_fiscal=? OR grupo_fiscal IS NULL OR grupo_fiscal="") ORDER BY (grupo_fiscal=?) DESC LIMIT 1', c.emp.id, c.emp.uf, o.cliente.uf, i.grupo_fiscal || '', i.grupo_fiscal || '') : null; const al = r && r.aliquota != null ? r.aliquota : null; return { aliq: al, v: al == null ? null : arred(i.subtotal * al / 100) }; }); }
+    o.ibscbs = calcIbsCbs(c.emp, o.itens); o.icms = o.itens.map(i => { const r = o.cliente ? q1('SELECT aliquota FROM icms_regras WHERE empresa_id=? AND uf_origem=? AND uf_destino=? AND (grupo_fiscal=? OR grupo_fiscal IS NULL OR grupo_fiscal="") ORDER BY (grupo_fiscal=?) DESC LIMIT 1', c.emp.id, c.emp.uf, o.cliente.uf, i.grupo_fiscal || '', i.grupo_fiscal || '') : null; const al = r && r.aliquota != null ? r.aliquota : null; return { aliq: al, v: al == null ? null : arred(i.subtotal * al / 100) }; }); }
   return o;
 });
 rota('POST', '/api/docs', (c, b) => { exige(c, 'vendas'); const k = b.kind; if (!['orc', 'ped', 'nfe'].includes(k)) throw new Erro('Tipo de documento inválido.'); return { id: salvaDoc(c, k, b) }; });
@@ -422,20 +435,23 @@ rota('POST', '/api/financeiro/(\\d+)/estornar', (c, b, req, m) => { exige(c, 'fi
 rota('GET', '/api/estoque', (c) => q('SELECT p.id,p.sku,p.descricao,p.un,p.est_min,p.custo,COALESCE(SUM(m.qtd),0) saldo FROM produtos p LEFT JOIN estoque_mov m ON m.produto_id=p.id WHERE p.empresa_id=? GROUP BY p.id ORDER BY p.descricao', c.emp.id));
 rota('GET', '/api/estoque/mov', (c) => q('SELECT m.*,p.descricao,p.sku FROM estoque_mov m JOIN produtos p ON p.id=m.produto_id WHERE m.empresa_id=? ORDER BY m.id DESC LIMIT 300', c.emp.id));
 rota('POST', '/api/compras', (c, b) => {
-  exige(c, 'financeiro'); const itens = (b.itens || []).filter(i => i.produto_id && num(i.qtd) > 0);
+  exige(c, 'financeiro'); const itens = (b.itens || []).filter(i => (i.produto_id || (i.novo && i.novo.descricao)) && num(i.qtd) > 0);
   if (!itens.length) throw new Erro('Adicione pelo menos um produto com quantidade.');
+  const chave = soNum(b.chave).slice(0, 44);
+  if (chave && q1('SELECT 1 FROM auditoria WHERE empresa_id=? AND acao=? AND detalhe LIKE ?', c.emp.id, 'Compra registrada', '%chave ' + chave + '%')) throw new Erro('Esta nota de compra já foi importada antes (mesma chave de acesso).');
   let total = 0; db.exec('BEGIN');
   try {
     for (const i of itens) {
+      if (!i.produto_id) { const n = i.novo; i.produto_id = run('INSERT INTO produtos(empresa_id,criado,sku,descricao,un,ncm,custo,preco) VALUES(?,?,?,?,?,?,?,?)', c.emp.id, agora(), proxSku(c), String(n.descricao).slice(0, 200), String(n.un || 'UN').slice(0, 6), soNum(n.ncm).slice(0, 8), num(i.custo) || null, null); }
       const p = q1('SELECT * FROM produtos WHERE id=? AND empresa_id=?', i.produto_id, c.emp.id); if (!p) throw new Erro('Produto não encontrado.');
       const custo = i.custo === '' || i.custo == null ? num(p.custo) : num(i.custo); total += num(i.qtd) * custo;
-      run('INSERT INTO estoque_mov(empresa_id,produto_id,tipo,qtd,motivo,data,criado) VALUES(?,?,?,?,?,?,?)', c.emp.id, p.id, 'entrada', num(i.qtd), 'Compra' + (b.fornecedor ? ' - ' + b.fornecedor : ''), hoje(), agora());
+      run('INSERT INTO estoque_mov(empresa_id,produto_id,tipo,qtd,motivo,data,criado) VALUES(?,?,?,?,?,?,?)', c.emp.id, p.id, 'entrada', num(i.qtd), 'Compra' + (b.nf ? ' NF ' + String(b.nf).slice(0, 12) : '') + (b.fornecedor ? ' - ' + b.fornecedor : ''), hoje(), agora());
       if (custo) exec('UPDATE produtos SET custo=? WHERE id=?', custo, p.id);
     }
-    if (total > 0) run('INSERT INTO financeiro(empresa_id,criado,tipo,descricao,parceiro,valor,venc,status,origem) VALUES(?,?,?,?,?,?,?,?,?)', c.emp.id, agora(), 'pagar', 'Compra de mercadorias', b.fornecedor || '', arred(total), b.venc || somaDias(hoje(), 30), 'aberto', 'compra');
+    if (total > 0) run('INSERT INTO financeiro(empresa_id,criado,tipo,descricao,parceiro,valor,venc,status,origem) VALUES(?,?,?,?,?,?,?,?,?)', c.emp.id, agora(), 'pagar', 'Compra de mercadorias' + (b.nf ? ' (NF ' + String(b.nf).slice(0, 12) + ')' : ''), b.fornecedor || '', arred(total), b.venc || somaDias(hoje(), 30), 'aberto', 'compra');
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  audit(c, 'Compra registrada', `${itens.length} itens`); return { ok: true, total: arred(total) };
+  audit(c, 'Compra registrada', `${itens.length} itens` + (chave ? ' chave ' + chave : '')); return { ok: true, total: arred(total) };
 });
 rota('POST', '/api/estoque/ajuste', (c, b) => {
   exige(c, 'vendas'); const p = q1('SELECT id FROM produtos WHERE id=? AND empresa_id=?', b.produto_id, c.emp.id); if (!p) throw new Erro('Produto não encontrado.');
