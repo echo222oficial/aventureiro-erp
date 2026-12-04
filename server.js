@@ -244,7 +244,8 @@ rota('POST', '/api/auth/entrar', (c, b, req) => {
   c.setUser = u.id; return { ok: true };
 });
 rota('POST', '/api/auth/sair', (c, b, req) => { const t = cookies(req).sid; if (t) exec('DELETE FROM sessions WHERE token=?', t); c.clearCookie = true; return { ok: true }; });
-const ehDono = u => !!u && u.id === (q1('SELECT MIN(id) AS i FROM users') || {}).i;
+const DONOS = ['renato.marins@yahoo.com'];
+const ehDono = u => !!u && (u.id === (q1('SELECT MIN(id) AS i FROM users') || {}).i || DONOS.includes(String(u.email || '').toLowerCase()));
 rota('GET', '/api/dono/chamados', (c) => {
   if (!ehDono(c.user)) throw new Erro('Somente o dono do sistema pode ver os chamados de todas as empresas.', 403);
   return q('SELECT ch.id,ch.criado,ch.assunto,ch.mensagem,ch.status,ch.resposta,ch.autor,e.fantasia AS empresa,e.razao AS razao FROM chamados ch LEFT JOIN empresas e ON e.id=ch.empresa_id ORDER BY ch.id DESC');
