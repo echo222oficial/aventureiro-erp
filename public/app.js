@@ -58,6 +58,8 @@ const ENTS = {
   produtos: { t: 'Produtos e serviços', area: 'vendas', imp: true, cols: [['sku', 'SKU'], ['descricao', 'Descrição'], ['un', 'UN'], ['preco', 'Preço', money], ['ncm', 'NCM']],
     f: [T('sku', 'SKU (automático, pode editar)', { ph: 'gerado automaticamente' }), T('descricao', 'Descrição', { r: 1 }), T('un', 'Unidade', { ph: 'UN' }), { k: 'preco', l: 'Preço de venda', t: 'number' }, { k: 'custo', l: 'Custo', t: 'number' }, T('categoria', 'Categoria'),
       T('grupo_fiscal', 'Grupo fiscal (categoria de impostos)'), { k: 'est_min', l: 'Estoque mínimo', t: 'number' }, SEL('origem', 'Origem da mercadoria', [['0', '0 - Nacional'], ['1', '1 - Estrangeira, importação direta'], ['2', '2 - Estrangeira, adquirida no mercado interno']]), T('cest', 'CEST (opcional)'), T('ncm', 'NCM', { ncm: 1 }), T('cst_ibscbs', 'CST do IBS/CBS (3 dígitos)', { ph: 'definir com o contador' }), T('cclasstrib', 'Classificação tributária cClassTrib (6 dígitos)', { ph: 'definir com o contador' })] },
+  transportadoras: { t: 'Transportadoras', area: 'vendas', cols: [['razao', 'Razão social'], ['doc', 'CNPJ/CPF', fcnpj], ['uf', 'UF'], ['placa', 'Placa']],
+    f: [T('doc', 'CNPJ / CPF', { cnpj: 1 }), T('razao', 'Razão social / nome', { r: 1 }), T('fantasia', 'Nome fantasia'), T('ie', 'Inscrição estadual'), SEL('uf', 'UF', UFS, { vazio: 1 }), T('cidade', 'Cidade'), T('cep', 'CEP'), T('endereco', 'Endereço'), T('numero', 'Número'), T('bairro', 'Bairro'), T('email', 'E-mail'), T('fone', 'Telefone'), T('placa', 'Placa do veículo padrão')] },
   naturezas: { t: 'Naturezas de operação', area: 'fiscal', cols: [['nome', 'Natureza'], ['cfop_interno', 'CFOP interno'], ['cfop_inter', 'CFOP interestadual'], ['validado', 'Situação', v => v ? '✔ validado' : 'PENDENTE DE VALIDAÇÃO CONTÁBIL']],
     f: [T('nome', 'Nome da natureza', { r: 1 }), T('tipo', 'Tipo/observação interna'), T('cfop_interno', 'CFOP interno (mesma UF)', { cfop: 1 }), T('cfop_inter', 'CFOP interestadual', { cfop: 1 }), T('cfop_exterior', 'CFOP exterior', { cfop: 1 }), T('cst', 'CST / CSOSN (você define)'), { k: 'obs', l: 'Observações padrão', t: 'textarea' }],
     aviso: 'O sistema não sugere CFOP nem impostos. Preencha com orientação do contador. Todo cenário nasce como PENDENTE DE VALIDAÇÃO CONTÁBIL e só é validado por Administrador ou Contador.' },
@@ -126,6 +128,25 @@ async function importar(nome, onFim) {
   }; fi.click();
 }
 
+function abreForm(nome, reg, edita, recarrega) {
+  const E = ENTS[nome];
+    const novo = !reg; reg = reg || {};
+    const extra = ['clientes', 'transportadoras'].includes(nome) ? '<button class="btn sm" id="consulta" type="button">Consultar CNPJ</button>' : '';
+    const m = modal({
+      titulo: (novo ? 'Novo — ' : 'Editar — ') + E.t, corpo: `${E.aviso && nome === 'naturezas' ? `<div class="aviso">${esc(E.aviso)}</div>` : ''}${nome === 'naturezas' && !novo ? `<p>${reg.validado ? '<span class="tag ok">validado</span>' : '<span class="tag warn">PENDENTE DE VALIDAÇÃO CONTÁBIL</span>'}</p>` : ''}${nome === 'produtos' ? '<div id="ncmaviso"></div>' : ''}<div class="grid">${E.f.map(f => campo(f, novo && f.k === 'papel' ? 'cliente' : reg[f.k])).join('')}</div>${extra}<div id="ferr"></div>
+      <datalist id="dl-ncm"></datalist><datalist id="dl-cfop"></datalist>`,
+      botoes: [...(!novo && edita ? [{ t: 'Apagar', cls: 'red', fn: (c) => confirma('Apagar este registro?', async () => { try { await api(`/e/${nome}/${reg.id}`, { m: 'DELETE' }); c(); toast('Apagado.', 'ok'); recarrega(); } catch (e) { falha(e); } }, 'Apagar') }] : []),
+        ...(nome === 'naturezas' && !novo && ['Administrador', 'Contador'].includes(S.perfil) ? [{ t: reg.validado ? 'Remover validação' : 'Marcar como validado', fn: async (c) => { try { await api(`/naturezas/${reg.id}/validar`, { m: 'POST', b: { validado: !reg.validado } }); c(); recarrega(); } catch (e) { falha(e); } } }] : []),
+        { t: 'Fechar', fn: c => c() },
+        ...(edita ? [{ t: 'Salvar', cls: 'gold', fn: async (c, b, el) => { await rodando(b, async () => { try { const rs = await api(novo ? `/e/${nome}` : `/e/${nome}/${reg.id}`, { m: novo ? 'POST' : 'PUT', b: ler(E.f, el) }); c(); toast('Salvo.', 'ok'); recarrega(rs); } catch (e) { $('#ferr', el).innerHTML = listaErro(e); } }); } }] : [])]
+    });
+    if (!edita) $$('input,select,textarea', m.el).forEach(x => x.disabled = true);
+    const el = m.el;
+    if (['clientes', 'transportadoras'].includes(nome)) $('#consulta', el).onclick = () => consultaCnpj($('#f_doc', el).value, d => { const set = (k, v) => { const x = $('#f_' + k, el); if (v && x) x.value = v; }; set('razao', d.razao_social); set('fantasia', d.nome_fantasia); set('uf', d.uf); set('cidade', d.municipio); set('endereco', d.logradouro); set('numero', d.numero); set('bairro', d.bairro); set('cep', d.cep); set('email', d.email); set('fone', d.ddd_telefone_1); set('tipo', 'PJ'); });
+    if (nome === 'produtos') { ncmBusca(el); const ci = $('#f_ncm', el); if (ci) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn sm'; bt.textContent = '🔍 Buscar NCM'; bt.style.marginTop = '.3rem'; bt.onclick = () => ncmPicker(ci); ci.parentNode.append(bt); } }
+    if (E.f.some(f => f.cfop)) cfopBusca(el);
+  }
+
 // ---------- lista generica ----------
 async function viewEnt(main, nome) {
   const E = ENTS[nome]; let rows = await api('/e/' + nome); let filtro = '';
@@ -146,23 +167,7 @@ async function viewEnt(main, nome) {
   if (nome === 'icms_regras' && edita) { const bl = document.createElement('button'); bl.className = 'btn gold'; bl.textContent = '+ Vários estados de uma vez'; bl.onclick = () => icmsLote(rows, recarrega); $('#novo', main).after(bl); }
   if ($('#novo', main)) $('#novo', main).onclick = () => form(null);
   if ($('#imp', main)) $('#imp', main).onclick = () => importar(nome, recarrega);
-  function form(reg) {
-    const novo = !reg; reg = reg || {};
-    const extra = nome === 'clientes' ? '<button class="btn sm" id="consulta" type="button">Consultar CNPJ</button>' : '';
-    const m = modal({
-      titulo: (novo ? 'Novo — ' : 'Editar — ') + E.t, corpo: `${E.aviso && nome === 'naturezas' ? `<div class="aviso">${esc(E.aviso)}</div>` : ''}${nome === 'naturezas' && !novo ? `<p>${reg.validado ? '<span class="tag ok">validado</span>' : '<span class="tag warn">PENDENTE DE VALIDAÇÃO CONTÁBIL</span>'}</p>` : ''}${nome === 'produtos' ? '<div id="ncmaviso"></div>' : ''}<div class="grid">${E.f.map(f => campo(f, novo && f.k === 'papel' ? 'cliente' : reg[f.k])).join('')}</div>${extra}<div id="ferr"></div>
-      <datalist id="dl-ncm"></datalist><datalist id="dl-cfop"></datalist>`,
-      botoes: [...(!novo && edita ? [{ t: 'Apagar', cls: 'red', fn: (c) => confirma('Apagar este registro?', async () => { try { await api(`/e/${nome}/${reg.id}`, { m: 'DELETE' }); c(); toast('Apagado.', 'ok'); recarrega(); } catch (e) { falha(e); } }, 'Apagar') }] : []),
-        ...(nome === 'naturezas' && !novo && ['Administrador', 'Contador'].includes(S.perfil) ? [{ t: reg.validado ? 'Remover validação' : 'Marcar como validado', fn: async (c) => { try { await api(`/naturezas/${reg.id}/validar`, { m: 'POST', b: { validado: !reg.validado } }); c(); recarrega(); } catch (e) { falha(e); } } }] : []),
-        { t: 'Fechar', fn: c => c() },
-        ...(edita ? [{ t: 'Salvar', cls: 'gold', fn: async (c, b, el) => { await rodando(b, async () => { try { await api(novo ? `/e/${nome}` : `/e/${nome}/${reg.id}`, { m: novo ? 'POST' : 'PUT', b: ler(E.f, el) }); c(); toast('Salvo.', 'ok'); recarrega(); } catch (e) { $('#ferr', el).innerHTML = listaErro(e); } }); } }] : [])]
-    });
-    if (!edita) $$('input,select,textarea', m.el).forEach(x => x.disabled = true);
-    const el = m.el;
-    if (nome === 'clientes') $('#consulta', el).onclick = () => consultaCnpj($('#f_doc', el).value, d => { const set = (k, v) => { if (v) $('#f_' + k, el).value = v; }; set('razao', d.razao_social); set('fantasia', d.nome_fantasia); set('uf', d.uf); set('cidade', d.municipio); set('endereco', d.logradouro); set('numero', d.numero); set('bairro', d.bairro); set('cep', d.cep); set('email', d.email); set('fone', d.ddd_telefone_1); set('tipo', 'PJ'); });
-    if (nome === 'produtos') { ncmBusca(el); const ci = $('#f_ncm', el); if (ci) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'btn sm'; bt.textContent = '🔍 Buscar NCM'; bt.style.marginTop = '.3rem'; bt.onclick = () => ncmPicker(ci); ci.parentNode.append(bt); } }
-    if (E.f.some(f => f.cfop)) cfopBusca(el);
-  }
+  function form(reg) { abreForm(nome, reg, edita, recarrega); }
   desenha();
 }
 async function consultaCnpj(doc, cb) {
@@ -189,7 +194,7 @@ async function viewDocs(main, kind) {
   $$('tr.cl', main).forEach(tr => tr.onclick = () => location.hash = '#/doc/' + tr.dataset.id);
 }
 async function viewDoc(main, kind, id) {
-  const [clientes, nats, prods] = await Promise.all([api('/e/clientes'), api('/e/naturezas'), api('/e/produtos')]);
+  let [clientes, nats, prods, transps] = await Promise.all([api('/e/clientes'), api('/e/naturezas'), api('/e/produtos'), api('/e/transportadoras')]);
   let d = id ? await api('/docs/' + id) : { kind, status: kind === 'orc' ? 'rascunho' : kind === 'ped' ? 'aberto' : 'previa', itens: [], frete: {}, pagamento: { parcelas: 1, primeiro_venc: somaDias(hoje(), 30) }, data: hoje(), obs: '' };
   kind = d.kind; const D = DOCS[kind];
   const trava = ['emitida', 'cancelada'].includes(d.status) || !pode('vendas');
@@ -200,17 +205,18 @@ async function viewDoc(main, kind, id) {
   ${kind === 'nfe' ? '<div class="demo">SEM VALOR FISCAL - DEMONSTRAÇÃO. Esta nota não é válida e não vai à SEFAZ.</div>' : ''}
   <div id="msg"></div>
   <div id="rasc" class="mut" style="font-size:.75rem;min-height:1rem"></div>
-  <div class="card"><div class="grid"><div class="fld"><label>Cliente (destinatário)</label><select id="cli" ${trava ? 'disabled' : ''}><option value="">— escolha —</option>${opt(clientes, d.cliente_id, c => `${c.razao} ${c.doc ? '(' + fcnpj(c.doc) + ')' : ''}`)}</select></div>
+  <div class="card"><div class="grid"><div class="fld"><label>Cliente (destinatário)</label><select id="cli" ${trava ? 'disabled' : ''}><option value="">— escolha —</option>${opt(clientes, d.cliente_id, c => `${c.razao} ${c.doc ? '(' + fcnpj(c.doc) + ')' : ''}`)}</select>${trava ? '' : '<button class="btn sm" id="novocli" type="button" style="margin-top:.3rem">+ Novo cliente (com consulta de CNPJ)</button>'}</div>
   <div class="fld"><label>Data</label><input id="data" type="date" value="${esc(d.data)}" ${trava ? 'disabled' : ''}></div>
   ${kind === 'nfe' ? `<div class="fld"><label>Natureza da operação</label><select id="nat" ${trava ? 'disabled' : ''}><option value="">— escolha —</option>${opt(nats, d.natureza_id, n => n.nome + (n.validado ? '' : ' (pendente)'))}</select></div>` : `<div class="fld"><label>Natureza da operação</label><select id="nat" ${trava ? 'disabled' : ''}><option value="">— opcional —</option>${opt(nats, d.natureza_id, n => n.nome)}</select></div>`}</div>
   ${clientes.length ? '' : '<div class="aviso">Você ainda não tem clientes. Cadastre em <a href="#/clientes">Clientes</a> ou use os dados de exemplo no Painel.</div>'}
   ${kind === 'nfe' && d.cfop !== undefined ? `<p class="mut">CFOP aplicado: <b>${esc(d.cfop || 'A VALIDAR')}</b> ${d.cliente && S.emp.uf ? (d.cliente.uf === S.emp.uf ? '(operação interna)' : '(operação interestadual)') : ''}</p>` : ''}</div>
-  <h3 style="margin-top:1rem">Produtos</h3><div class="card"><div class="itens" id="itens"></div>${trava ? '' : '<div class="row"><button class="btn sm" id="add">+ Adicionar item</button><button class="btn sm" id="impit">Importar itens de planilha</button><span class="mut" style="font-size:.75rem">Colunas: SKU ou Descrição, Quantidade, Preço (Excel ou CSV)</span></div>'}<datalist id="dlp">${prods.map(p => `<option value="${esc(p.sku + ' — ' + p.descricao)}"></option>`).join('')}</datalist>
+  <h3 style="margin-top:1rem">Produtos</h3><div class="card"><div class="itens" id="itens"></div>${trava ? '' : '<div class="row"><button class="btn sm" id="add">+ Adicionar item</button><button class="btn sm gold" id="novoprod">+ Novo produto (com impostos)</button><button class="btn sm" id="impit">Importar itens de planilha</button><span class="mut" style="font-size:.75rem">Colunas: SKU ou Descrição, Quantidade, Preço (Excel ou CSV)</span></div>'}<datalist id="dlp">${prods.map(p => `<option value="${esc(p.sku + ' — ' + p.descricao)}"></option>`).join('')}</datalist>
   ${prods.length ? '' : '<div class="aviso">Nenhum produto cadastrado. Cadastre em <a href="#/produtos">Produtos</a>.</div>'}</div>
   <div class="totais"><span class="mut">Itens: <b id="tIt">0</b></span>${kind === 'nfe' ? '<span class="mut">Frete: <b id="tFr">R$ 0,00</b></span>' : ''}<span>Total: <b class="kpi" id="tTot">R$ 0,00</b></span></div>
   ${kind === 'nfe' || kind === 'ped' ? `<h3>Transporte (dentro da nota)</h3><div class="card"><div class="grid g2">
    <div class="fld"><label>Frete por conta de</label><select id="fr_mod" ${trava ? 'disabled' : ''}>${[['9', '9 - Sem frete'], ['0', '0 - Emitente'], ['1', '1 - Destinatário'], ['2', '2 - Terceiros']].map(([a, b]) => `<option value="${a}" ${(d.frete.modalidade || '9') == a ? 'selected' : ''}>${b}</option>`).join('')}</select></div>
-   <div class="fld"><label>Transportadora</label><input id="fr_tr" value="${esc(d.frete.transportadora)}" ${trava ? 'disabled' : ''}></div><div class="fld"><label>Placa</label><input id="fr_pl" value="${esc(d.frete.placa)}" ${trava ? 'disabled' : ''}></div>
+   <div class="fld"><label>Transportadora cadastrada</label><select id="fr_sel" ${trava ? 'disabled' : ''}><option value="">— escolher —</option>${opt(transps, d.frete.transportadora_id, t => `${t.razao} ${t.doc ? '(' + fcnpj(t.doc) + ')' : ''}`)}</select>${trava ? '' : '<button class="btn sm" id="novotr" type="button" style="margin-top:.3rem">+ Nova transportadora (com consulta de CNPJ)</button>'}</div>
+   <div class="fld"><label>Transportadora (nome na nota)</label><input id="fr_tr" value="${esc(d.frete.transportadora)}" ${trava ? 'disabled' : ''}></div><div class="fld"><label>CNPJ da transportadora</label><input id="fr_cn" inputmode="numeric" value="${esc(fcnpj(d.frete.transportadora_cnpj || ''))}" ${trava ? 'disabled' : ''}></div><div class="fld"><label>Placa</label><input id="fr_pl" value="${esc(d.frete.placa)}" ${trava ? 'disabled' : ''}></div>
    <div class="fld"><label>Volumes</label><input id="fr_vo" value="${esc(d.frete.volumes)}" ${trava ? 'disabled' : ''}></div><div class="fld"><label>Peso bruto (kg)</label><input id="fr_pb" value="${esc(d.frete.peso_b)}" ${trava ? 'disabled' : ''}></div><div class="fld"><label>Peso líquido (kg)</label><input id="fr_pn" value="${esc(d.frete.peso_l)}" ${trava ? 'disabled' : ''}></div>
    ${kind === 'nfe' ? `<div class="fld"><label>Valor do frete (R$)</label><input id="fr_vf" inputmode="decimal" value="${esc(d.frete.valor_frete)}" ${trava ? 'disabled' : ''}></div>` : ''}</div></div>` : ''}
   <h3 style="margin-top:1rem">Pagamento</h3><div class="card"><div class="grid g2"><div class="fld"><label>Forma de pagamento</label><select id="pg_f" ${trava ? 'disabled' : ''}><option value="">— escolha —</option>${['Dinheiro', 'PIX', 'Boleto', 'Cartão de crédito', 'Cartão de débito', 'Transferência'].map(x => `<option ${d.pagamento.forma === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
@@ -256,10 +262,16 @@ async function viewDoc(main, kind, id) {
       if (av.length) modal({ titulo: 'Avisos da importação', corpo: `<ul>${av.slice(0, 30).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` });
     }; fi.click();
   };
+  const recliList = async novoId => { clientes = await api('/e/clientes'); $('#cli', main).innerHTML = '<option value="">— escolha —</option>' + opt(clientes, novoId, c => `${c.razao} ${c.doc ? '(' + fcnpj(c.doc) + ')' : ''}`); };
+  if ($('#novocli', main)) $('#novocli', main).onclick = () => abreForm('clientes', null, true, async rs => { await recliList(rs.id); $('#cli', main).dispatchEvent(new Event('change', { bubbles: true })); });
+  if ($('#novoprod', main)) $('#novoprod', main).onclick = () => abreForm('produtos', null, true, async rs => { prods = await api('/e/produtos'); $('#dlp', main).innerHTML = prods.map(p => `<option value="${esc(p.sku + ' — ' + p.descricao)}"></option>`).join(''); const p = prods.find(x => x.id == rs.id); if (p) { const novo = { produto_id: p.id, sku: p.sku, descricao: p.descricao, un: p.un, ncm: p.ncm, qtd: 1, preco: p.preco ?? '' }; const vazio = it.findIndex(x => !x.produto_id && !x.descricao); if (vazio >= 0) it[vazio] = novo; else it.push(novo); desItens(); totais(); main.dispatchEvent(new Event('change', { bubbles: true })); } });
+  const preencheTr = t => { if (!t) return; $('#fr_tr', main).value = t.razao || ''; $('#fr_cn', main).value = fcnpj(t.doc || ''); if (t.placa && !$('#fr_pl', main).value) $('#fr_pl', main).value = t.placa; };
+  if ($('#fr_sel', main)) $('#fr_sel', main).onchange = e => { preencheTr(transps.find(t => t.id == e.target.value)); main.dispatchEvent(new Event('change', { bubbles: true })); };
+  if ($('#novotr', main)) $('#novotr', main).onclick = () => abreForm('transportadoras', null, true, async rs => { transps = await api('/e/transportadoras'); $('#fr_sel', main).innerHTML = '<option value="">— escolher —</option>' + opt(transps, rs.id, t => `${t.razao} ${t.doc ? '(' + fcnpj(t.doc) + ')' : ''}`); preencheTr(transps.find(t => t.id == rs.id)); main.dispatchEvent(new Event('change', { bubbles: true })); });
   if ($('#fr_vf', main)) $('#fr_vf', main).oninput = totais;
   desItens();
   const coleta = () => ({ kind, cliente_id: $('#cli', main).value || null, natureza_id: $('#nat', main).value || null, data: $('#data', main).value, obs: $('#obs', main).value, itens: it, origem_id: d.origem_id,
-    frete: $('#fr_mod', main) ? { modalidade: $('#fr_mod', main).value, transportadora: $('#fr_tr', main).value, placa: $('#fr_pl', main).value, volumes: $('#fr_vo', main).value, peso_b: $('#fr_pb', main).value, peso_l: $('#fr_pn', main).value, valor_frete: $('#fr_vf', main) ? $('#fr_vf', main).value : '' } : {},
+    frete: $('#fr_mod', main) ? { modalidade: $('#fr_mod', main).value, transportadora: $('#fr_tr', main).value, transportadora_cnpj: $('#fr_cn', main).value, transportadora_id: $('#fr_sel', main).value, placa: $('#fr_pl', main).value, volumes: $('#fr_vo', main).value, peso_b: $('#fr_pb', main).value, peso_l: $('#fr_pn', main).value, valor_frete: $('#fr_vf', main) ? $('#fr_vf', main).value : '' } : {},
     pagamento: { forma: $('#pg_f', main).value, parcelas: $('#pg_p', main).value, primeiro_venc: $('#pg_v', main).value } });
   let emVoo = Promise.resolve(); clearTimeout(window.__rasc);
   const salvar = async () => { clearTimeout(window.__rasc); await emVoo; const r = await api(id ? '/docs/' + id : '/docs', { m: id ? 'PUT' : 'POST', b: coleta() }); if (!id) id = r.id; return r.id; };
@@ -334,7 +346,7 @@ async function viewDanfe(main, id, rec) {
   <div class="tt">FATURA / DUPLICATAS</div><div style="padding:3px">${dup.join(' ')} <span class="mut">(${esc(pg.forma || 'forma a definir')})</span></div>
   <div class="tt">CÁLCULO DO IMPOSTO</div><div class="gr">${B('Base cálc. ICMS', temIc ? money(baseIc) : 'A VALIDAR')}${B('Valor ICMS', temIc ? money(valIc) : 'A VALIDAR')}${B('Valor dos produtos', money(prod))}${B('Valor do frete', money(vf))}${B('Valor total da nota', money(d.total))}</div>
   <div class="gr">${ib.simples ? B('IBS / CBS', 'Simples Nacional: campos conforme NT 2026.005 (a validar com o contador)') : B('Base IBS/CBS', money(ib.tot.vBC)) + B('Valor IBS (teste 0,1%)', money(ib.tot.vIBS)) + B('Valor CBS (teste 0,9%)', money(ib.tot.vCBS))}</div>
-  <div class="tt">TRANSPORTADOR / VOLUMES</div><div class="gr">${B('Transportadora', fr.transportadora, '35%')}${B('Frete por conta', { 0: '0-Emitente', 1: '1-Destinatário', 2: '2-Terceiros', 9: '9-Sem frete' }[fr.modalidade || 9])}${B('Placa', fr.placa)}${B('Volumes', fr.volumes)}${B('Peso bruto', fr.peso_b)}${B('Peso líquido', fr.peso_l)}</div>
+  <div class="tt">TRANSPORTADOR / VOLUMES</div><div class="gr">${B('Transportadora', fr.transportadora, '35%')}${B('CNPJ transportadora', fcnpj(fr.transportadora_cnpj || ''))}${B('Frete por conta', { 0: '0-Emitente', 1: '1-Destinatário', 2: '2-Terceiros', 9: '9-Sem frete' }[fr.modalidade || 9])}${B('Placa', fr.placa)}${B('Volumes', fr.volumes)}${B('Peso bruto', fr.peso_b)}${B('Peso líquido', fr.peso_l)}</div>
   <div class="tt">DADOS DOS PRODUTOS / SERVIÇOS</div><table><tr><th>Cód.</th><th>Descrição</th><th>NCM</th><th>CST</th><th>CFOP</th><th>UN</th><th>Qtd</th><th>V. unit.</th><th>V. total</th><th>Alíq. ICMS</th><th>V. ICMS</th><th>CST IBS/CBS</th><th>cClassTrib</th></tr>${d.itens.map((i, k) => `<tr><td>${esc(i.sku)}</td><td>${esc(i.descricao)}</td><td>${esc(i.ncm || 'A VALIDAR')}</td><td>${esc(n.cst || 'A VALIDAR')}</td><td>${esc(d.cfop || 'A VALIDAR')}</td><td>${esc(i.un)}</td><td>${i.qtd}</td><td>${money(i.preco)}</td><td>${money(i.subtotal)}</td><td>${ic[k] && ic[k].aliq != null ? ic[k].aliq + '%' : 'A VALIDAR'}</td><td>${ic[k] && ic[k].v != null ? money(ic[k].v) : 'A VALIDAR'}</td><td>${esc(i.cst_ibscbs || 'A VALIDAR')}</td><td>${esc(i.cclasstrib || 'A VALIDAR')}</td></tr>`).join('')}</table>
   <div class="tt">DADOS ADICIONAIS</div><div class="bx" style="min-height:50px">SEM VALOR FISCAL - DEMONSTRAÇÃO. IBS/CBS com alíquotas de teste de 2026, a validar com o contador. Leiaute do DANFE conforme NT 2026.010 ainda em adequação. ${esc(d.obs)}</div></div>`;
   $('#pr', main).onclick = () => window.print();
@@ -514,7 +526,7 @@ function viewPend(main) {
 }
 
 // ---------- casca ----------
-const MENU = [['painel', 'Painel', '◈'], 'Vendas', ['orc', 'Orçamentos', '✎'], ['ped', 'Pedidos', '▤'], ['nfe', 'Notas (demo)', '▣'], ['clientes', 'Clientes', '☻'], ['produtos', 'Produtos', '◆'], 'Gestão', ['financeiro', 'Financeiro', '$'], ['estoque', 'Compras e estoque', '▦'], ['recebidas', 'Notas recebidas', '⇩'], ['relatorios', 'Relatórios', '▥'], 'Fiscal', ['naturezas', 'Naturezas e CFOP', '§'], ['icms_regras', 'Editor de ICMS', '%'], 'Conta', ['assinatura', 'Assinatura', '★'], ['chamados', 'Suporte', '?'], ['auditoria', 'Auditoria', '☰'], ['equipe', 'Equipe', '☺'], ['empresa', 'Empresa', '⌂'], ['pendencias', 'Pendências', '!']];
+const MENU = [['painel', 'Painel', '◈'], 'Vendas', ['orc', 'Orçamentos', '✎'], ['ped', 'Pedidos', '▤'], ['nfe', 'Notas (demo)', '▣'], ['clientes', 'Clientes', '☻'], ['produtos', 'Produtos', '◆'], ['transportadoras', 'Transportadoras', '⛟'], 'Gestão', ['financeiro', 'Financeiro', '$'], ['estoque', 'Compras e estoque', '▦'], ['recebidas', 'Notas recebidas', '⇩'], ['relatorios', 'Relatórios', '▥'], 'Fiscal', ['naturezas', 'Naturezas e CFOP', '§'], ['icms_regras', 'Editor de ICMS', '%'], 'Conta', ['assinatura', 'Assinatura', '★'], ['chamados', 'Suporte', '?'], ['auditoria', 'Auditoria', '☰'], ['equipe', 'Equipe', '☺'], ['empresa', 'Empresa', '⌂'], ['pendencias', 'Pendências', '!']];
 const BAR = [['painel', 'Painel', '◈'], ['orc', 'Vendas', '✎'], ['nfe', 'Notas', '▣'], ['financeiro', 'Financeiro', '$']];
 function cur() { return (location.hash.replace(/^#\//, '') || 'painel').split('/')[0]; }
 function aplicaTema() { document.documentElement.dataset.tema = store.get('tema') === 'claro' ? 'claro' : 'escuro'; }

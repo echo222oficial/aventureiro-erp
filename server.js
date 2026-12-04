@@ -36,6 +36,7 @@ const ENT = {
   cfop_tab: { f: { codigo: 'T', descricao: 'T' }, req: { codigo: 'Código CFOP' }, area: 'fiscal' },
   icms_regras: { f: { uf_origem: 'T', uf_destino: 'T', grupo_fiscal: 'T', aliquota: 'R', obs: 'T' }, req: { uf_origem: 'UF de origem', uf_destino: 'UF de destino' }, area: 'fiscal' },
   financeiro: { f: { tipo: 'T', descricao: 'T', parceiro: 'T', valor: 'R', venc: 'T', status: 'T', pago_em: 'T', origem: 'T' }, req: { descricao: 'Descrição', venc: 'Vencimento' }, area: 'financeiro' },
+  transportadoras: { f: { doc: 'T', razao: 'T', fantasia: 'T', ie: 'T', uf: 'T', cidade: 'T', cep: 'T', endereco: 'T', numero: 'T', bairro: 'T', email: 'T', fone: 'T', placa: 'T' }, req: { razao: 'Razão social / nome' }, area: 'vendas' },
   chamados: { f: { assunto: 'T', mensagem: 'T', status: 'T', resposta: 'T', autor: 'T' }, req: { assunto: 'Assunto' }, area: 'suporte' },
 };
 db.exec(`
@@ -81,7 +82,7 @@ function exige(c, area) { if (!podeEscrever(c, area)) throw new Erro(c.perfil ==
 // ---------- empresa / assinatura ----------
 function emissaoLiberada(emp) {
   if (emp.status_assin === 'ativo') return null;
-  if (emp.status_assin === 'teste') return emp.trial_fim >= hoje() ? null : 'O teste grátis de 7 dias terminou. Escolha um plano em Assinatura (simulado).';
+  if (emp.status_assin === 'teste') return null; // fase de testes dos sócios: o período grátis não bloqueia a emissão de rascunho/PDF
   if (emp.status_assin === 'inadimplente') return 'Empresa bloqueada para emitir: assinatura inadimplente (simulado). Regularize em Assinatura.';
   return 'Assinatura cancelada. Reative em Assinatura (simulado) para emitir.';
 }
@@ -175,7 +176,7 @@ function xmlNfe(c, d, cli, nat, itens, pag, nnf) {
     <dest><doc>${esc(soNum(cli.doc))}</doc><xNome>${esc(cli.razao)}</xNome><IE>${esc(cli.ie || '')}</IE><indIEDest>${esc(cli.ind_ie || '9')}</indIEDest><UF>${esc(ufD)}</UF></dest>
 ${det}
     <total><vProd>${tot.toFixed(2)}</vProd><vFrete>${vFrete.toFixed(2)}</vFrete><vICMS>${totIcms ? totIcms.toFixed(2) : 'A VALIDAR'}</vICMS><vNF>${(tot + vFrete).toFixed(2)}</vNF>${ib.simples ? '<IBSCBSTot><obs>Simples Nacional: totais conforme NT 2026.005, a validar</obs></IBSCBSTot>' : `<IBSCBSTot><vBCIBSCBS>${ib.tot.vBC.toFixed(2)}</vBCIBSCBS><gIBS><vIBS>${ib.tot.vIBS.toFixed(2)}</vIBS></gIBS><gCBS><vCBS>${ib.tot.vCBS.toFixed(2)}</vCBS></gCBS></IBSCBSTot>`}</total>
-    <transp><modFrete>${esc(fr.modalidade || '9')}</modFrete><transporta>${esc(fr.transportadora || '')}</transporta><veiculo><placa>${esc(fr.placa || '')}</placa></veiculo><vol><qVol>${esc(fr.volumes || '')}</qVol><pesoB>${esc(fr.peso_b || '')}</pesoB><pesoL>${esc(fr.peso_l || '')}</pesoL></vol></transp>
+    <transp><modFrete>${esc(fr.modalidade || '9')}</modFrete><transporta>${esc(fr.transportadora || '')}${fr.transportadora_cnpj ? ' CNPJ ' + esc(soNum(fr.transportadora_cnpj)) : ''}</transporta><veiculo><placa>${esc(fr.placa || '')}</placa></veiculo><vol><qVol>${esc(fr.volumes || '')}</qVol><pesoB>${esc(fr.peso_b || '')}</pesoB><pesoL>${esc(fr.peso_l || '')}</pesoL></vol></transp>
     <pag><forma>${esc(pag.forma)}</forma><parcelas>${esc(pag.parcelas || 1)}</parcelas></pag>
     <infAdic><infCpl>SEM VALOR FISCAL - DEMONSTRACAO. ${esc(d.obs || '')}</infCpl></infAdic>
   </infNFe>
