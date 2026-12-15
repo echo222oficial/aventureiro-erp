@@ -17,7 +17,7 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 
 async function api(p, o = {}) {
   const h = { 'Content-Type': 'application/json' }; if (S.eid) h['x-empresa'] = S.eid;
-  let r; try { r = await fetch('/api' + p, { method: o.m || 'GET', headers: h, body: o.b ? JSON.stringify(o.b) : undefined, credentials: 'same-origin' }); }
+  let r; try { r = await fetch('api' + p, { method: o.m || 'GET', headers: h, body: o.b ? JSON.stringify(o.b) : undefined, credentials: 'same-origin' }); }
   catch { throw Object.assign(new Error('Sem conexão com o servidor. Verifique sua internet e tente de novo.'), { status: 0 }); }
   let d = null; try { d = await r.json(); } catch { }
   if (!r.ok) { const e = new Error((d && d.erro) || 'Algo deu errado. Tente novamente.'); e.dados = d; e.status = r.status; if (r.status === 401 && S.user) { S.user = null; start(); } throw e; }
@@ -296,7 +296,7 @@ async function viewDoc(main, kind, id) {
   }
   if (kind === 'nfe' && d.status === 'emitida') {
     add('Ver DANFE / PDF', 'gold', async () => { location.hash = '#/danfe/' + id; });
-    const a = document.createElement('a'); a.className = 'btn'; a.textContent = 'Baixar XML'; a.href = `/api/docs/${id}/xml?e=${S.eid}`; A.append(a);
+    const a = document.createElement('a'); a.className = 'btn'; a.textContent = 'Baixar XML'; a.href = `api/docs/${id}/xml?e=${S.eid}`; A.append(a);
     if (pode('vendas')) add('Cancelar nota (demo)', 'red', async () => { await new Promise(ok => confirma('Cancelar esta nota? O estoque volta e as contas a receber abertas são canceladas.', ok)); await api(`/docs/${id}/cancelar`, { m: 'POST' }); toast('Cancelada.', 'ok'); route(); });
   }
   if (d.origem_id) { const a = document.createElement('a'); a.className = 'btn'; a.href = '#/doc/' + d.origem_id; a.textContent = 'Ver documento de origem'; A.append(a); }
