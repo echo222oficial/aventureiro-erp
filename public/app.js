@@ -298,6 +298,11 @@ async function viewDoc(main, kind, id) {
   if (kind === 'nfe' && d.status === 'emitida') {
     add('Ver DANFE / PDF', 'gold', async () => { location.hash = '#/danfe/' + id; });
     const a = document.createElement('a'); a.className = 'btn'; a.textContent = 'Baixar XML'; a.href = `api/docs/${id}/xml?e=${S.eid}`; A.append(a);
+    if (pode('vendas')) add('Clonar NF', '', async () => {
+      const r = await api(`/docs/${id}/clonar`, { m: 'POST' });
+      toast('NF clonada como nova prévia. Revise os dados e vencimentos antes de emitir.', 'ok');
+      location.hash = '#/doc/' + r.id;
+    });
     if (pode('vendas')) add('Cancelar nota (demo)', 'red', async () => { await new Promise(ok => confirma('Cancelar esta nota? O estoque volta e as contas a receber abertas são canceladas.', ok)); await api(`/docs/${id}/cancelar`, { m: 'POST' }); toast('Cancelada.', 'ok'); route(); });
   }
   if (d.origem_id) { const a = document.createElement('a'); a.className = 'btn'; a.href = '#/doc/' + d.origem_id; a.textContent = 'Ver documento de origem'; A.append(a); }
