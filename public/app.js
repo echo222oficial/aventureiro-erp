@@ -289,6 +289,18 @@ async function viewDoc(main, kind, id) {
   const faltasBox = () => { if (kind === 'nfe' && d.id && d.status === 'previa') { const f = d.faltas || [], a = d.avisos || []; $('#faltas', main).innerHTML = (f.length ? `<div class="err"><b>O que falta para emitir:</b><ul>${f.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '<div class="aviso" style="border-color:#1f5c42;color:#9be0bf;background:#0e1f18">Tudo preenchido. Pode emitir a nota de demonstração.</div>') + (a.length ? `<div class="aviso"><b>Atenção (não bloqueia):</b><ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''); } };
   faltasBox();
   if (!trava) add('Salvar', 'gold', async () => { const n = await salvar(); toast('Salvo.', 'ok'); recarrega(n); });
+  const clonarNF = async () => {
+    // Persiste os dados atuais da previa antes de criar a copia, inclusive alteracoes antes do autosave.
+    if (d.status === 'previa') {
+      const atual = coleta();
+      if (!id && !atual.cliente_id && !atual.itens.some(x => x.produto_id || String(x.descricao || '').trim())) throw new Error('Preencha o cliente ou um item antes de clonar.');
+      await salvar();
+    }
+    const r = await api(`/docs/${id}/clonar`, { m: 'POST' });
+    toast('NF clonada como nova prévia. Revise os dados e vencimentos antes de emitir.', 'ok');
+    location.hash = '#/doc/' + r.id;
+  };
+  if (kind === 'nfe' && d.status === 'previa' && !trava) add('Clonar NF', '', clonarNF);
   if (d.id && !trava) {
     if (kind === 'orc') add('Aprovar e gerar pedido', '', async () => { await salvar(); const r = await api(`/docs/${id}/converter`, { m: 'POST' }); toast('Pedido criado.', 'ok'); location.hash = '#/doc/' + r.id; });
     if (kind === 'ped') add('Gerar prévia da NF-e', '', async () => { await salvar(); const r = await api(`/docs/${id}/converter`, { m: 'POST' }); toast('Prévia criada.', 'ok'); location.hash = '#/doc/' + r.id; });
@@ -298,11 +310,7 @@ async function viewDoc(main, kind, id) {
   if (kind === 'nfe' && d.status === 'emitida') {
     add('Ver DANFE / PDF', 'gold', async () => { location.hash = '#/danfe/' + id; });
     const a = document.createElement('a'); a.className = 'btn'; a.textContent = 'Baixar XML'; a.href = `api/docs/${id}/xml?e=${S.eid}`; A.append(a);
-    if (pode('vendas')) add('Clonar NF', '', async () => {
-      const r = await api(`/docs/${id}/clonar`, { m: 'POST' });
-      toast('NF clonada como nova prévia. Revise os dados e vencimentos antes de emitir.', 'ok');
-      location.hash = '#/doc/' + r.id;
-    });
+    if (pode('vendas')) add('Clonar NF', '', clonarNF);
     if (pode('vendas')) add('Cancelar nota (demo)', 'red', async () => { await new Promise(ok => confirma('Cancelar esta nota? O estoque volta e as contas a receber abertas são canceladas.', ok)); await api(`/docs/${id}/cancelar`, { m: 'POST' }); toast('Cancelada.', 'ok'); route(); });
   }
   if (d.origem_id) { const a = document.createElement('a'); a.className = 'btn'; a.href = '#/doc/' + d.origem_id; a.textContent = 'Ver documento de origem'; A.append(a); }

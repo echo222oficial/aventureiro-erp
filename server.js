@@ -421,12 +421,12 @@ rota('POST', '/api/docs/(\\d+)/converter', (c, b, req, m) => {
   if (alvo === 'nfe') { const p = jp(d.pagamento, {}); if (!p.forma) exec('UPDATE docs SET pagamento=? WHERE id=?', JSON.stringify({ forma: '', parcelas: 1, primeiro_venc: somaDias(hoje(), 30) }), novo); }
   return { id: novo, kind: alvo };
 });
-// Clona apenas uma NF-e emitida da empresa atual. O novo documento e uma previa.
+// Clona uma NF-e emitida ou em previa da empresa atual. O novo documento e sempre uma previa.
 rota('POST', '/api/docs/(\\d+)/clonar', (c, b, req, m) => {
   exige(c, 'vendas');
   const original = q1('SELECT * FROM docs WHERE id=? AND empresa_id=? AND kind="nfe"', m[1], c.emp.id);
   if (!original) throw new Erro('Nota não encontrada.', 404);
-  if (original.status !== 'emitida') throw new Erro('Somente uma nota emitida pode ser clonada.');
+  if (!['previa', 'emitida'].includes(original.status)) throw new Erro('Somente uma nota em prévia ou emitida pode ser clonada.');
   const d = docOut(original);
   // Campos editaveis: nao copie grupo de identificacao fiscal, XML, status, origem_id ou datas de emissao.
   const novo = salvaDoc(c, 'nfe', {
@@ -434,7 +434,7 @@ rota('POST', '/api/docs/(\\d+)/clonar', (c, b, req, m) => {
     itens: d.itens, frete: d.frete, pagamento: d.pagamento, obs: d.obs,
     data: hoje()
   });
-  audit(c, 'NF-e clonada', 'Nota demo nº ' + original.nfe_numero + ' → prévia #' + novo);
+  audit(c, 'NF-e clonada', (original.status === 'emitida' ? 'Nota demo nº ' + original.nfe_numero : 'Prévia nº ' + original.numero) + ' → prévia #' + novo);
   return { id: novo };
 });
 rota('POST', '/api/docs/(\\d+)/emitir', (c, b, req, m) => { exige(c, 'vendas'); return emitir(c, +m[1]); });
